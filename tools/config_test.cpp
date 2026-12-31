@@ -26,6 +26,7 @@ int main()
     ParseConfigText(DefaultConfigText(), defaults);
     ApplyOffsets(defaults);
     ApplyBeamSettings(defaults);
+    ApplyShieldBeamStyles(defaults);
     if (defaults.bindings.size() != 3 || !defaults.enabled || !defaults.forceGunLight || !defaults.autoDetect ||
         !defaults.debugLog) {
         return Fail("default values");
@@ -45,17 +46,23 @@ int main()
         !Near(defaultFbi->offset.sideCm, -3.80f)) {
         return Fail("default tuned offsets");
     }
-    if (defaultHs->beamCount != 2 || !Near(defaultHs->beamSpacingCm, 30.0f) || defaultRifle->beamCount != 4 ||
+    if (defaultHs->beamCount != 2 || !Near(defaultHs->beamSpacingCm, 36.90f) || defaultRifle->beamCount != 4 ||
         !Near(defaultRifle->beamSpacingCm, 3.70f) || defaultFbi->beamCount != 1 ||
         !Near(defaultFbi->beamSpacingCm, 5.0f)) {
         return Fail("default extra beams");
+    }
+    for (const ShieldBinding& binding : defaults.bindings) {
+        if (!Near(binding.beamStyle.rangeScale, 1.5f) || !Near(binding.beamStyle.widthScale, 2.0f) ||
+            !Near(binding.beamStyle.coneLengthScale, 2.0f)) {
+            return Fail("default per-shield beam style");
+        }
     }
     const Config builtin = BuiltinConfig();
     const ShieldBinding* builtinHs = FindBinding(builtin, "HRT Shield HS Lvl IIIA");
     const ShieldBinding* builtinRifle = FindBinding(builtin, "HRT Shield Rifle Lvl III++");
     const ShieldBinding* builtinFbi = FindBinding(builtin, "FBI Shield HS Lvl IIIA");
     if (!builtin.debugLog || !builtinHs || !Near(builtinHs->offset.backCm, -6.70f) || builtinHs->beamCount != 2 ||
-        !Near(builtinHs->beamSpacingCm, 30.0f) || !builtinRifle ||
+        !Near(builtinHs->beamSpacingCm, 36.90f) || !builtinRifle ||
         !Near(builtinRifle->offset.backCm, -7.30f) || builtinRifle->beamCount != 4 ||
         !Near(builtinRifle->beamSpacingCm, 3.70f) || !builtinFbi ||
         !Near(builtinFbi->offset.backCm, -0.70f) || builtinFbi->beamCount != 1 ||
@@ -87,11 +94,16 @@ cone_length_scale=9
 [shield_beams]
 B Shield=3,8.5
 C Shield=9,99
+
+[shield_beam_scales]
+B Shield=2.25,1.5,2.75
+C Shield=9,0.1,9
 )INI";
     Config config;
     ParseConfigText(custom, config);
     ApplyOffsets(config);
     ApplyBeamSettings(config);
+    ApplyShieldBeamStyles(config);
     if (config.enabled || config.forceGunLight || config.autoDetect || !config.debugLog) {
         return Fail("general switches");
     }
@@ -112,6 +124,14 @@ C Shield=9,99
         !Near(config.shieldLight.coneLengthScale, kShieldConeLengthScaleMax)) {
         return Fail("shield beam scale parsing");
     }
+    if (!Near(b->beamStyle.rangeScale, 2.25f) || !Near(b->beamStyle.widthScale, 1.5f) ||
+        !Near(b->beamStyle.coneLengthScale, 2.75f)) {
+        return Fail("per-shield beam style parsing");
+    }
+    if (!Near(c->beamStyle.rangeScale, kShieldRangeScaleMax) || !Near(c->beamStyle.widthScale, kShieldWidthScaleMin) ||
+        !Near(c->beamStyle.coneLengthScale, kShieldConeLengthScaleMax)) {
+        return Fail("per-shield beam style clamp");
+    }
     if (b->beamCount != 3 || !Near(b->beamSpacingCm, 8.5f) || c->beamCount != kShieldBeamCountMax ||
         !Near(c->beamSpacingCm, kShieldBeamSpacingMaxCm)) {
         return Fail("shield extra-beam parsing");
@@ -123,9 +143,11 @@ C Shield=9,99
     if (FindBinding(pending, "Late Shield")) return Fail("offset section must not create a binding");
     AddOrReplaceBinding(pending, "Late Shield", "shield_light", true);
     ApplyOffsets(pending);
+    ApplyShieldBeamStyles(pending);
     const ShieldBinding* late = FindBinding(pending, "Late Shield");
     if (!late || !late->autoDetected || !Near(late->offset.heightCm, 4.0f) || !Near(late->offset.backCm, 5.0f) ||
-        !Near(late->offset.sideCm, 6.0f)) {
+        !Near(late->offset.sideCm, 6.0f) || !Near(late->beamStyle.rangeScale, 1.5f) ||
+        !Near(late->beamStyle.widthScale, 2.0f) || !Near(late->beamStyle.coneLengthScale, 2.0f)) {
         return Fail("pending offset after auto binding");
     }
 
@@ -144,6 +166,9 @@ cone_length_scale=9
 [shield_beams]
 Late Shield=9,99
 
+[shield_beam_scales]
+Late Shield=9,9,9
+
 [extra]
 keep=1
 )INI";
@@ -158,9 +183,11 @@ keep=1
     savedBinding->offset = {1.25f, -3.5f, 7.75f};
     savedBinding->beamCount = 4;
     savedBinding->beamSpacingCm = 7.25f;
+    savedBinding->beamStyle = {2.0f, 1.25f, 2.5f};
     saved.shieldLight = {2.0f, 1.25f, 2.5f};
     std::string updated = UpdateOffsetsSection(existing, saved);
     updated = UpdateShieldLightSection(updated, saved);
+    updated = UpdateShieldBeamScalesSection(updated, saved);
     updated = UpdateShieldBeamsSection(updated, saved);
     if (updated.find("; keep this comment") == std::string::npos || updated.find("[extra]") == std::string::npos ||
         updated.find("keep=1") == std::string::npos) {
@@ -171,6 +198,7 @@ keep=1
     AddOrReplaceBinding(reparsed, "Late Shield", "shield_light", true); // what XML auto-discovery does
     ApplyOffsets(reparsed);
     ApplyBeamSettings(reparsed);
+    ApplyShieldBeamStyles(reparsed);
     const ShieldBinding* roundTrip = FindBinding(reparsed, "Late Shield");
     if (!roundTrip || !Near(roundTrip->offset.heightCm, 1.25f) || !Near(roundTrip->offset.backCm, -3.5f) ||
         !Near(roundTrip->offset.sideCm, 7.75f)) {
@@ -183,6 +211,10 @@ keep=1
     if (!roundTrip || roundTrip->beamCount != 4 || !Near(roundTrip->beamSpacingCm, 7.25f)) {
         return Fail("shield extra-beam round trip");
     }
+    if (!roundTrip || !Near(roundTrip->beamStyle.rangeScale, 2.0f) || !Near(roundTrip->beamStyle.widthScale, 1.25f) ||
+        !Near(roundTrip->beamStyle.coneLengthScale, 2.5f)) {
+        return Fail("per-shield beam style round trip");
+    }
     if (updated.find("Late Shield=99,99,99") != std::string::npos) {
         return Fail("old offsets section not removed");
     }
@@ -191,6 +223,9 @@ keep=1
     }
     if (updated.find("Late Shield=9,99") != std::string::npos) {
         return Fail("old shield beam section not removed");
+    }
+    if (updated.find("Late Shield=9,9,9") != std::string::npos) {
+        return Fail("old shield beam scale section not removed");
     }
 
     std::puts("config self-test: ok");

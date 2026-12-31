@@ -460,6 +460,7 @@ bool SaveEditableSettings()
     in.close();
     std::string updated = UpdateOffsetsSection(DecodeTextFile(raw), g_config);
     updated = UpdateShieldLightSection(updated, g_config);
+    updated = UpdateShieldBeamScalesSection(updated, g_config);
     updated = UpdateShieldBeamsSection(updated, g_config);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) {
@@ -472,7 +473,8 @@ bool SaveEditableSettings()
         Log("settings not saved: write failed for %ls", g_configFile.c_str());
         return false;
     }
-    DebugLog("saved shield offsets for %zu binding(s) and shield beam multipliers", g_config.bindings.size());
+    DebugLog("saved shield offsets for %zu binding(s), per-shield beam multipliers and extra light columns",
+             g_config.bindings.size());
     return true;
 }
 
@@ -520,11 +522,12 @@ void LoadConfig()
         g_configFile.empty() ? L"(memory)" : g_configFile.c_str(), static_cast<unsigned>(g_config.bindings.size()),
         g_config.enabled ? 1 : 0, g_config.forceGunLight ? 1 : 0, g_config.autoDetect ? 1 : 0,
         g_config.debugLog ? 1 : 0);
-    Log("shield light beam scale: range %.2fx, width %.2fx, cone length %.2fx", g_config.shieldLight.rangeScale,
+    Log("shield light beam defaults: range %.2fx, width %.2fx, cone length %.2fx", g_config.shieldLight.rangeScale,
         g_config.shieldLight.widthScale, g_config.shieldLight.coneLengthScale);
     DiscoverShieldsFromXml();
     ApplyOffsets(g_config);
     ApplyBeamSettings(g_config);
+    ApplyShieldBeamStyles(g_config);
 }
 
 bool ResolveGameBindings()
@@ -791,17 +794,18 @@ bool UiDrawContent()
         changed = true;
     }
     UiSeparator();
-    game::imgui::Text("Shield light beam (all shields)");
+    game::imgui::Text("Shield light beam (this shield)");
     game::imgui::TextDisabled("Multipliers on LBTD's current light style; 1.0x keeps LBTD's gun-light value.");
-    changed |= UiSlider("Range multiplier##lbt_beam_range", &g_config.shieldLight.rangeScale, kShieldRangeScaleMin,
+    changed |= UiSlider("Range multiplier##lbt_beam_range", &binding.beamStyle.rangeScale, kShieldRangeScaleMin,
                         kShieldRangeScaleMax, "%.2fx");
-    changed |= UiSlider("Beam width multiplier##lbt_beam_width", &g_config.shieldLight.widthScale,
+    changed |= UiSlider("Beam width multiplier##lbt_beam_width", &binding.beamStyle.widthScale,
                         kShieldWidthScaleMin, kShieldWidthScaleMax, "%.2fx");
-    changed |= UiSlider("Cone length multiplier##lbt_beam_cone", &g_config.shieldLight.coneLengthScale,
+    changed |= UiSlider("Cone length multiplier##lbt_beam_cone", &binding.beamStyle.coneLengthScale,
                         kShieldConeLengthScaleMin, kShieldConeLengthScaleMax, "%.2fx");
     game::imgui::TextDisabled("Range and beam width also change LBTD's blind cone for shield lights.");
-    if (UiButton("Reset beam multipliers")) {
-        g_config.shieldLight = ShieldLightStyle{};
+    game::imgui::TextDisabled("Saved per shield in [shield_beam_scales]; [shield_light] is the fallback.");
+    if (UiButton("Reset this shield's beam multipliers")) {
+        binding.beamStyle = g_config.shieldLight;
         changed = true;
     }
     game::imgui::Spacing();
@@ -1086,9 +1090,8 @@ bool ValidLbtdLightStyle(const void* style)
 // and visible cone length, then restore the original values in LightsShowPost. The same style is passed on to LBTD's
 // blinding code, so range/width scaling also affects the tactical light's blind reach; the helper origin replacement
 // remains independent and working even when this layout check rejects a future LBTD build.
-bool ApplyShieldBeamStyle(DK2ML_Regs* regs, const void* style)
+bool ApplyShieldBeamStyle(DK2ML_Regs* regs, const void* style, const ShieldLightStyle& scaling)
 {
-    const ShieldLightStyle& scaling = g_config.shieldLight;
     const bool neutral = std::fabs(scaling.rangeScale - 1.0f) < 0.0001f &&
                          std::fabs(scaling.widthScale - 1.0f) < 0.0001f &&
                          std::fabs(scaling.coneLengthScale - 1.0f) < 0.0001f;
@@ -1571,7 +1574,7 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
     // per-shield correction. The local copy lives for the whole hooked call and reaches the sprites and Blind_AddLight.
     g_threadLightFrom = origin;
     DK2ML_SetArg(regs, 2, reinterpret_cast<uint64_t>(&g_threadLightFrom));
-    ApplyShieldBeamStyle(regs, style);
+    ApplyShieldBeamStyle(regs, style, use.binding->beamStyle);
     UpdateExtraBeamsForShield(human, *use.binding, center, forward, dk2ml::Arg<float>(regs, 4), style);
     if (g_tlsUpdateHuman == human) {
         g_tlsSawShieldLight = true;

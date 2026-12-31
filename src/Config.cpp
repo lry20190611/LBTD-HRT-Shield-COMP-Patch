@@ -166,6 +166,37 @@ bool ParseBeamEntry(std::string_view text, int& count, float& spacingCm)
     return true;
 }
 
+bool ParseBeamStyleEntry(std::string_view text, ShieldLightStyle& style)
+{
+    const std::string value = Unquote(std::string(text));
+    const char* p = value.c_str();
+    float values[3] = {};
+    for (int i = 0; i < 3; ++i) {
+        if (i > 0) {
+            while (*p == ' ' || *p == '\t') ++p;
+            if (*p != ',') {
+                return false;
+            }
+            ++p;
+        }
+        while (*p == ' ' || *p == '\t') ++p;
+        char* end = nullptr;
+        values[i] = std::strtof(p, &end);
+        if (end == p || !std::isfinite(values[i])) {
+            return false;
+        }
+        p = end;
+    }
+    while (*p == ' ' || *p == '\t') ++p;
+    if (*p != '\0') {
+        return false;
+    }
+    style.rangeScale = ClampOffset(values[0], kShieldRangeScaleMin, kShieldRangeScaleMax);
+    style.widthScale = ClampOffset(values[1], kShieldWidthScaleMin, kShieldWidthScaleMax);
+    style.coneLengthScale = ClampOffset(values[2], kShieldConeLengthScaleMin, kShieldConeLengthScaleMax);
+    return true;
+}
+
 std::string ReplaceSection(std::string_view existingConfig, std::string_view wantedSection,
                            const std::vector<std::string>& bodyLines)
 {
@@ -240,16 +271,23 @@ constexpr const char* kDefaultConfig =
     "FBI Shield HS Lvl IIIA=0.60,-0.70,-3.80\r\n"
     "\r\n"
     "[shield_light]\r\n"
-    "; Multipliers on LBTD's current light style for shield lights only (1.0 = use LBTD's setting).\r\n"
+    "; Default multipliers for shields without their own [shield_beam_scales] entry (1.0 = use LBTD's setting).\r\n"
     "; Range also controls how far this tactical light can blind.\r\n"
     "range_scale=1.50\r\n"
     "width_scale=2.00\r\n"
     "cone_length_scale=2.00\r\n"
     "\r\n"
+    "[shield_beam_scales]\r\n"
+    "; Per-shield multipliers on LBTD's current light style: range, beam width, cone length (1.0 = use LBTD's setting).\r\n"
+    "; Range and beam width also change LBTD's blind cone for shield lights.\r\n"
+    "HRT Shield HS Lvl IIIA=1.50,2.00,2.00\r\n"
+    "HRT Shield Rifle Lvl III++=1.50,2.00,2.00\r\n"
+    "FBI Shield HS Lvl IIIA=1.50,2.00,2.00\r\n"
+    "\r\n"
     "[shield_beams]\r\n"
     "; Total light columns (1..5, including the main LBTD beam), spacing in cm (0..50) along the light's right axis.\r\n"
     "; Extra columns are visual-only; the main LBTD beam keeps blind/strobe logic.\r\n"
-    "HRT Shield HS Lvl IIIA=2,30.00\r\n"
+    "HRT Shield HS Lvl IIIA=2,36.90\r\n"
     "HRT Shield Rifle Lvl III++=4,3.70\r\n"
     "FBI Shield HS Lvl IIIA=1,5.00\r\n";
 
@@ -260,7 +298,7 @@ Config BuiltinConfig()
     Config config;
     config.debugLog = true;
     config.bindings = {
-        {"HRT Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -6.70f, -3.80f}, false, 2, 30.00f},
+        {"HRT Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -6.70f, -3.80f}, false, 2, 36.90f},
         {"HRT Shield Rifle Lvl III++", kDefaultHelper, {6.70f, -7.30f, -3.80f}, false, 4, 3.70f},
         {"FBI Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -0.70f, -3.80f}, false, 1, 5.00f},
     };
@@ -412,6 +450,27 @@ void ParseConfigText(std::string_view text, Config& config)
             if (!replaced) {
                 config.beams.push_back({shield, count, spacingCm});
             }
+        } else if (section == "shield_beam_scales") {
+            if (equals == std::string::npos) {
+                continue;
+            }
+            const std::string shield = Unquote(line.substr(0, equals));
+            ShieldLightStyle style;
+            if (shield.empty() || !ParseBeamStyleEntry(line.substr(equals + 1), style)) {
+                continue;
+            }
+            bool replaced = false;
+            for (Config::BeamStyleEntry& entry : config.beamStyles) {
+                if (EqualsNoCase(entry.shield, shield)) {
+                    entry.shield = shield;
+                    entry.style = style;
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                config.beamStyles.push_back({shield, style});
+            }
         }
     }
 }
@@ -434,6 +493,18 @@ void ApplyBeamSettings(Config& config)
             if (EqualsNoCase(entry.shield, binding.shield)) {
                 binding.beamCount = entry.count;
                 binding.beamSpacingCm = entry.spacingCm;
+            }
+        }
+    }
+}
+
+void ApplyShieldBeamStyles(Config& config)
+{
+    for (ShieldBinding& binding : config.bindings) {
+        binding.beamStyle = config.shieldLight;
+        for (const Config::BeamStyleEntry& entry : config.beamStyles) {
+            if (EqualsNoCase(entry.shield, binding.shield)) {
+                binding.beamStyle = entry.style;
             }
         }
     }
@@ -478,13 +549,29 @@ std::string UpdateShieldLightSection(std::string_view existingConfig, const Conf
     std::snprintf(width, sizeof(width), "width_scale=%.2f", config.shieldLight.widthScale);
     std::snprintf(coneLength, sizeof(coneLength), "cone_length_scale=%.2f", config.shieldLight.coneLengthScale);
     const std::vector<std::string> body = {
-        "; Multipliers on LBTD's current light style for shield lights only (1.0 = use LBTD's setting).",
+        "; Default multipliers for shields without their own [shield_beam_scales] entry (1.0 = use LBTD's setting).",
         "; Range also controls how far this tactical light can blind.",
         range,
         width,
         coneLength,
     };
     return ReplaceSection(existingConfig, "shield_light", body);
+}
+
+std::string UpdateShieldBeamScalesSection(std::string_view existingConfig, const Config& config)
+{
+    std::vector<std::string> body = {
+        "; Per-shield multipliers on LBTD's current light style: range, beam width, cone length (1.0 = use LBTD's "
+        "setting).",
+        "; Range and beam width also change LBTD's blind cone for shield lights.",
+    };
+    char line[512] = {};
+    for (const ShieldBinding& binding : config.bindings) {
+        std::snprintf(line, sizeof(line), "%s=%.2f,%.2f,%.2f", binding.shield.c_str(),
+                      binding.beamStyle.rangeScale, binding.beamStyle.widthScale, binding.beamStyle.coneLengthScale);
+        body.emplace_back(line);
+    }
+    return ReplaceSection(existingConfig, "shield_beam_scales", body);
 }
 
 std::string UpdateShieldBeamsSection(std::string_view existingConfig, const Config& config)

@@ -32,6 +32,12 @@ struct ShieldOffset {
     float sideCm = 0.0f;   // right of the light's aim direction positive
 };
 
+struct ShieldLightStyle {
+    float rangeScale = 1.5f;       // LBTD light range; shield lights reach farther than gun lights by default
+    float widthScale = 2.0f;       // LBTD beam/spot width
+    float coneLengthScale = 2.0f;  // LBTD visible beam-cone length
+};
+
 struct ShieldBinding {
     std::string shield;
     std::string helper;
@@ -39,12 +45,7 @@ struct ShieldBinding {
     bool autoDetected = false;
     int beamCount = kShieldBeamCountMin;
     float beamSpacingCm = kDefaultShieldBeamSpacingCm;
-};
-
-struct ShieldLightStyle {
-    float rangeScale = 1.5f;       // LBTD light range; shield lights reach farther than gun lights by default
-    float widthScale = 2.0f;       // LBTD beam/spot width
-    float coneLengthScale = 2.0f;  // LBTD visible beam-cone length
+    ShieldLightStyle beamStyle; // effective multipliers: global default with an optional per-shield override
 };
 
 struct Config {
@@ -65,8 +66,13 @@ struct Config {
         int count = kShieldBeamCountMin;
         float spacingCm = kDefaultShieldBeamSpacingCm;
     };
+    struct BeamStyleEntry {
+        std::string shield;
+        ShieldLightStyle style;
+    };
     std::vector<OffsetEntry> offsets;
     std::vector<BeamEntry> beams;
+    std::vector<BeamStyleEntry> beamStyles;
 };
 
 Config BuiltinConfig();
@@ -77,6 +83,7 @@ const char* DefaultConfigText();
 void ParseConfigText(std::string_view text, Config& config);
 void ApplyOffsets(Config& config);
 void ApplyBeamSettings(Config& config);
+void ApplyShieldBeamStyles(Config& config);
 
 bool IsShieldDisabled(const Config& config, std::string_view shield);
 const ShieldBinding* FindBinding(const Config& config, std::string_view shield);
@@ -87,6 +94,9 @@ std::string UpdateOffsetsSection(std::string_view existingConfig, const Config& 
 
 // Replaces only the [shield_light] section, keeping all other text.
 std::string UpdateShieldLightSection(std::string_view existingConfig, const Config& config);
+
+// Replaces only the [shield_beam_scales] section, keeping all other text.
+std::string UpdateShieldBeamScalesSection(std::string_view existingConfig, const Config& config);
 
 // Replaces only the [shield_beams] section, keeping all other text.
 std::string UpdateShieldBeamsSection(std::string_view existingConfig, const Config& config);
