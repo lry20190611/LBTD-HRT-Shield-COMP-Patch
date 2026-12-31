@@ -2,4 +2,4 @@
 /dist/
 /*.pdb
 /*.ilk
-/symtest.log
+/symtest*.log

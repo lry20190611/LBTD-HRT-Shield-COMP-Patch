@@ -77,6 +77,21 @@ struct GameFields {
     int32_t humanTemplateTypeOffset = -1;
     int32_t entityIdOffset = -1;
     int32_t entityOriginOffset = -1;
+    // The helper node's matGlobal is relative to the character. Compose it with this world transform.
+    int32_t entityLeftOffset = -1;
+    int32_t entityUpOffset = -1;
+    int32_t entityForwardOffset = -1;
+    int32_t entityScaleOffset = -1;
+
+    // Game-level laser objects used only to undo the laser side effect of artificially setting hasLaser.
+    int32_t laserRayOffset = -1;
+    int32_t laserLightOffset = -1;
+    int32_t renderQuadOffset = -1;
+    int32_t renderQuadVOffset = -1;
+    int32_t vertexSize = 0;
+    int32_t vertexColorOffset = -1;
+    int32_t lightDisabledOffset = -1;
+    int32_t lightDataChangedOffset = -1;
 
     // KHM skeleton attachment used as the light origin.
     int32_t matGlobalOffset = -1;
@@ -87,6 +102,7 @@ struct GameFields {
     bool hasEditor = false;
     bool lookupReady = false;
     bool forceReady = false;
+    bool laserSuppressReady = false;
 };
 
 struct ShieldUse {
@@ -97,6 +113,7 @@ struct ShieldUse {
 
 constexpr const char* kDefaultHelper = "shield_light";
 constexpr int kMaxLoggedHumans = 64;
+constexpr int kQuadVertices = 4;
 
 const DK2ML_API* g_api = nullptr;
 Config g_config;
@@ -115,6 +132,8 @@ bool g_forceHookReady = false;
 std::unordered_map<void*, const Binding*> g_lastShownBinding;
 std::unordered_set<void*> g_loggedGunAssist;
 std::unordered_set<std::string> g_loggedMissingHelpers;
+std::unordered_set<void*> g_loggedOriginFailures;
+std::unordered_set<void*> g_loggedLightsShowCalls;
 
 thread_local Vec3 g_threadLightFrom;
 
@@ -141,6 +160,19 @@ dk2ml::Field<uint8_t> EntityTemplate{"Entity_Common", "m_pTemplate", dk2ml::Opti
 dk2ml::Field<int32_t> HumanTemplateType{"Human_Template", "type", dk2ml::Optional};
 dk2ml::Field<uint32_t> EntityId{"Entity_Common", "m_id", dk2ml::Optional};
 dk2ml::Field<Vec3> EntityOrigin{"Entity_Common", "m_origin", dk2ml::Optional};
+dk2ml::Field<Vec3> EntityLeft{"Entity_Common", "m_left", dk2ml::Optional};
+dk2ml::Field<Vec3> EntityUp{"Entity_Common", "m_up", dk2ml::Optional};
+dk2ml::Field<Vec3> EntityForward{"Entity_Common", "m_forward", dk2ml::Optional};
+dk2ml::Field<float> EntityScale{"Entity_Common", "m_scale", dk2ml::Optional};
+
+dk2ml::Field<void*> HumanClientLaserRay{"Human_Client", "m_pLaserRay", dk2ml::Optional};
+dk2ml::Field<void*> HumanClientLaserLight{"Human_Client", "m_pLaserLight", dk2ml::Optional};
+dk2ml::Field<uint8_t> RenderObject2DQuad{"RenderObject2D", "quad", dk2ml::Optional};
+dk2ml::Field<uint8_t> Render2DQuadV{"Render2D::Quad", "v", dk2ml::Optional};
+dk2ml::TypeSize Vertex3DSize{"Render::Vertex3D", dk2ml::Optional};
+dk2ml::Field<uint32_t> Vertex3DColor{"Render::Vertex3D", "color", dk2ml::Optional};
+dk2ml::Field<bool> LightClientDataChanged{"Light_Client", "m_dataChanged", dk2ml::Optional};
+dk2ml::Field<bool> LightClientDisabled{"Light_Client", "m_isLightDisabled", dk2ml::Optional};
 
 dk2ml::Field<uint8_t> SkeletonNodeMatGlobal{"KHM::sSkeletonNode", "matGlobal", dk2ml::Optional};
 dk2ml::Field<uint8_t> Matrix3x4Rows{"Matrix3x4", "m", dk2ml::Optional};
@@ -452,7 +484,8 @@ bool ResolveGameBindings()
         game::HashedStringString.Resolved() && game::HumanClientGetHelperNodeForEqp.Resolved() &&
         game::HumanGoodguy.Resolved() && game::EquipmentShield.Resolved() && game::EquipmentEquipped.Resolved() &&
         game::InventoryCount.Resolved() && game::EntityTemplate.Resolved() && game::HumanTemplateType.Resolved() &&
-        game::EntityOrigin.Resolved() && game::SkeletonNodeMatGlobal.Resolved() &&
+        game::EntityOrigin.Resolved() && game::EntityLeft.Resolved() && game::EntityUp.Resolved() &&
+        game::EntityForward.Resolved() && game::EntityScale.Resolved() && game::SkeletonNodeMatGlobal.Resolved() &&
         game::Matrix3x4Rows.Resolved() && game::Vector4W.Resolved() && game::Vector4Size.Get() > 0;
     if (!lookup) {
         Log("patch unavailable: required game fields/helper lookup are missing from this game build");
@@ -478,6 +511,10 @@ bool ResolveGameBindings()
     g_fields.humanTemplateTypeOffset = game::HumanTemplateType.Offset();
     g_fields.entityIdOffset = game::EntityId.Resolved() ? game::EntityId.Offset() : -1;
     g_fields.entityOriginOffset = game::EntityOrigin.Offset();
+    g_fields.entityLeftOffset = game::EntityLeft.Offset();
+    g_fields.entityUpOffset = game::EntityUp.Offset();
+    g_fields.entityForwardOffset = game::EntityForward.Offset();
+    g_fields.entityScaleOffset = game::EntityScale.Offset();
     g_fields.matGlobalOffset = game::SkeletonNodeMatGlobal.Offset();
     g_fields.matrixRowsOffset = game::Matrix3x4Rows.Offset();
     g_fields.vector4WOffset = game::Vector4W.Offset();
@@ -486,8 +523,9 @@ bool ResolveGameBindings()
     if (g_fields.clientSlotSize <= 0 || g_fields.vector4Size <= 0 || g_fields.inventoryOffset < 0 ||
         g_fields.pItemOffset < 0 || g_fields.slotStateOffset < 0 || g_fields.templateNameOffset < 0 ||
         g_fields.templateTypeOffset < 0 || g_fields.entityTemplateOffset < 0 ||
-        g_fields.humanTemplateTypeOffset < 0 || g_fields.entityOriginOffset < 0 || g_fields.matGlobalOffset < 0 ||
-        g_fields.matrixRowsOffset < 0 || g_fields.vector4WOffset < 0) {
+        g_fields.humanTemplateTypeOffset < 0 || g_fields.entityOriginOffset < 0 || g_fields.entityLeftOffset < 0 ||
+        g_fields.entityUpOffset < 0 || g_fields.entityForwardOffset < 0 || g_fields.entityScaleOffset < 0 ||
+        g_fields.matGlobalOffset < 0 || g_fields.matrixRowsOffset < 0 || g_fields.vector4WOffset < 0) {
         Log("patch unavailable: invalid offsets resolved from DoorKickers2.pdb");
         return false;
     }
@@ -503,6 +541,24 @@ bool ResolveGameBindings()
     }
     if (!game::HumanClientUpdateLaserLight.Resolved()) {
         Log("warning: Human_Client::UpdateLaserLight is not present; gun-light assist may be limited on this game build");
+    }
+    g_fields.laserSuppressReady =
+        game::HumanClientLaserRay.Resolved() && game::HumanClientLaserLight.Resolved() &&
+        game::RenderObject2DQuad.Resolved() && game::Render2DQuadV.Resolved() && game::Vertex3DSize.Resolved() &&
+        game::Vertex3DColor.Resolved() && game::LightClientDataChanged.Resolved() &&
+        game::LightClientDisabled.Resolved() && game::Vertex3DSize.Get() > 0;
+    if (g_fields.laserSuppressReady) {
+        g_fields.laserRayOffset = game::HumanClientLaserRay.Offset();
+        g_fields.laserLightOffset = game::HumanClientLaserLight.Offset();
+        g_fields.renderQuadOffset = game::RenderObject2DQuad.Offset() + game::Render2DQuadV.Offset();
+        g_fields.vertexSize = static_cast<int32_t>(game::Vertex3DSize.Get());
+        g_fields.vertexColorOffset = game::Vertex3DColor.Offset();
+        g_fields.lightDisabledOffset = game::LightClientDisabled.Offset();
+        g_fields.lightDataChangedOffset = game::LightClientDataChanged.Offset();
+        g_fields.laserSuppressReady =
+            g_fields.laserRayOffset >= 0 && g_fields.laserLightOffset >= 0 && g_fields.renderQuadOffset >= 0 &&
+            g_fields.vertexSize > 0 && g_fields.vertexColorOffset >= 0 && g_fields.lightDisabledOffset >= 0 &&
+            g_fields.lightDataChangedOffset >= 0;
     }
     return true;
 }
@@ -547,19 +603,38 @@ bool ReadShieldOrigin(void* human, const void* node, Vec3& origin)
         return false;
     }
     const auto* matrix = static_cast<const uint8_t*>(node) + g_fields.matGlobalOffset + g_fields.matrixRowsOffset;
-    origin.x = dk2ml::At<float>(matrix, g_fields.vector4WOffset);
-    origin.y = dk2ml::At<float>(matrix, g_fields.vector4Size + g_fields.vector4WOffset);
-    origin.z = dk2ml::At<float>(matrix, 2 * g_fields.vector4Size + g_fields.vector4WOffset);
+    const Vec3 local{dk2ml::At<float>(matrix, g_fields.vector4WOffset),
+                     dk2ml::At<float>(matrix, g_fields.vector4Size + g_fields.vector4WOffset),
+                     dk2ml::At<float>(matrix, 2 * g_fields.vector4Size + g_fields.vector4WOffset)};
+    // GetHelperNodeForEqp returns a skeleton node in the character's model space. The game's own muzzle lookup
+    // multiplies matGlobal by the character matrix (left/up/forward, scale, origin) before using it. Do the same.
+    const Vec3& body = dk2ml::At<Vec3>(human, g_fields.entityOriginOffset);
+    const Vec3& left = dk2ml::At<Vec3>(human, g_fields.entityLeftOffset);
+    const Vec3& up = dk2ml::At<Vec3>(human, g_fields.entityUpOffset);
+    const Vec3& forward = dk2ml::At<Vec3>(human, g_fields.entityForwardOffset);
+    const float scale = dk2ml::At<float>(human, g_fields.entityScaleOffset);
+    origin.x = body.x + scale * (left.x * local.x + up.x * local.y + forward.x * local.z);
+    origin.y = body.y + scale * (left.y * local.x + up.y * local.y + forward.y * local.z);
+    origin.z = body.z + scale * (left.z * local.x + up.z * local.y + forward.z * local.z);
     if (!std::isfinite(origin.x) || !std::isfinite(origin.y) || !std::isfinite(origin.z)) {
+        if (g_loggedOriginFailures.insert(human).second) {
+            Log("shield light origin rejected: human %u, non-finite helper transform; keeping the original light origin",
+                HumanId(human));
+        }
         return false;
     }
-    const Vec3& body = dk2ml::At<Vec3>(human, g_fields.entityOriginOffset);
     const float dx = origin.x - body.x;
     const float dy = origin.y - body.y;
     const float dz = origin.z - body.z;
     const float distanceSq = dx * dx + dy * dy + dz * dz;
     // A shield light helper is on the carried shield. Reject an uninitialised/zero transform or an unrelated node.
     if (!std::isfinite(distanceSq) || distanceSq > 25.0f) {
+        if (g_loggedOriginFailures.insert(human).second) {
+            Log("shield light origin rejected: human %u, helper local (%.3f, %.3f, %.3f), world (%.3f, %.3f, %.3f), "
+                "body (%.3f, %.3f, %.3f), distance %.2f m; keeping the original light origin",
+                HumanId(human), local.x, local.y, local.z, origin.x, origin.y, origin.z, body.x, body.y, body.z,
+                std::sqrt(distanceSq));
+        }
         return false;
     }
     return true;
@@ -603,9 +678,11 @@ bool FindShield(void* human, ShieldUse& out)
     const void* node =
         game::HumanClientGetHelperNodeForEqp(human, out.slot, out.binding->helper.c_str());
     if (!node) {
-        if (g_config.debugLog && g_loggedMissingHelpers.insert(out.binding->shield).second) {
-            Log("debug: shield '%s' is equipped in slot %d but helper '%s' was not found",
-                out.binding->shield.c_str(), out.slot, out.binding->helper.c_str());
+        const std::string key = out.binding->shield + "|" + out.binding->helper;
+        if (g_loggedMissingHelpers.insert(key).second) {
+            Log("shield helper not found: human %u, shield '%s', slot %d, helper '%s'; keeping the original LBTD "
+                "light origin until the helper exists",
+                HumanId(human), out.binding->shield.c_str(), out.slot, out.binding->helper.c_str());
         }
         return false;
     }
@@ -623,6 +700,10 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
     if (!human || !from) {
         return DK2ML_CALL_ORIGINAL;
     }
+    if (g_config.debugLog && g_loggedLightsShowCalls.size() < kMaxLoggedHumans &&
+        g_loggedLightsShowCalls.insert(human).second) {
+        Log("debug: LBTD Lights_Show reached for human %u", HumanId(human));
+    }
     // Resolve the equipped, configured shield and the helper node whose world position replaces the light origin.
     ShieldUse use;
     if (!FindShield(human, use)) {
@@ -636,10 +717,6 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
     // copy lives for the whole hooked call (main thread), and reaches both the light sprites and Blind_AddLight.
     g_threadLightFrom = origin;
     DK2ML_SetArg(regs, 2, reinterpret_cast<uint64_t>(&g_threadLightFrom));
-    if (g_config.debugLog) {
-        Log("debug: shield light origin '%s' helper '%s' -> (%.3f, %.3f, %.3f)", use.binding->shield.c_str(),
-            use.binding->helper.c_str(), origin.x, origin.y, origin.z);
-    }
     bool logFirstUse = false;
     const auto found = g_lastShownBinding.find(human);
     if (found == g_lastShownBinding.end()) {
@@ -661,6 +738,7 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
 int HumanUpdatePre(DK2ML_Regs* regs, void*)
 {
     regs->scratch[0] = 0;
+    regs->scratch[1] = 0;
     if (g_activation != Activation::Active || !g_lbtdHooked || !g_forceHookReady || !g_config.enabled ||
         !g_config.forceGunLight || Editing()) {
         return DK2ML_CALL_ORIGINAL;
@@ -684,6 +762,7 @@ int HumanUpdatePre(DK2ML_Regs* regs, void*)
     }
     hasLaser = true;
     regs->scratch[0] = reinterpret_cast<uint64_t>(item);
+    regs->scratch[1] = reinterpret_cast<uint64_t>(human);
     if (g_loggedGunAssist.insert(human).second && g_loggedGunAssist.size() <= kMaxLoggedHumans) {
         Log("gun-light assist: human %u uses shield '%s'; firearm '%s' is treated as light-capable for this update",
             HumanId(human), use.binding->shield.c_str(), EquipmentName(item) ? EquipmentName(item) : "?");
@@ -691,15 +770,39 @@ int HumanUpdatePre(DK2ML_Regs* regs, void*)
     return DK2ML_CALL_ORIGINAL;
 }
 
+// hasLaser is also LBTD's stock-laser flag. Forcing it on a gun without a stock laser therefore lets LBTD's normal
+// NVG behavior draw a beam the weapon never had. After the outer Update (and LBTD's UpdateLaserLight post) finishes,
+// zero just the weapon laser ray/light, exactly as LBTD's own HideLaser does. LBTD's tactical-light entities are
+// separate objects and are not touched.
+void HideArtificialLaser(void* human)
+{
+    if (!human || !g_fields.laserSuppressReady) {
+        return;
+    }
+    if (void* ray = dk2ml::At<void*>(human, g_fields.laserRayOffset)) {
+        for (int vertex = 0; vertex < kQuadVertices; ++vertex) {
+            dk2ml::At<uint32_t>(ray, g_fields.renderQuadOffset + vertex * g_fields.vertexSize +
+                                         g_fields.vertexColorOffset) = 0;
+        }
+    }
+    if (void* light = dk2ml::At<void*>(human, g_fields.laserLightOffset)) {
+        dk2ml::At<bool>(light, g_fields.lightDisabledOffset) = true;
+        dk2ml::At<bool>(light, g_fields.lightDataChangedOffset) = true;
+    }
+}
+
 void HumanUpdatePost(DK2ML_Regs* regs, void*)
 {
     void* item = reinterpret_cast<void*>(regs->scratch[0]);
+    void* human = reinterpret_cast<void*>(regs->scratch[1]);
     regs->scratch[0] = 0;
+    regs->scratch[1] = 0;
     if (!item) {
         return;
     }
     // We only set the flag when it was false before the call, so restore exactly that state.
     dk2ml::At<bool>(item, g_fields.hasLaserOffset) = false;
+    HideArtificialLaser(human);
 }
 
 void Activate()
@@ -749,6 +852,9 @@ void Activate()
             if (!g_forceHookReady) {
                 Log("could not hook Human_Client::Update; shield light will only work on firearms that already have "
                     "an LBTD light");
+            } else if (!g_fields.laserSuppressReady) {
+                Log("warning: game laser fields are unavailable; the gun-light assist may also show a weapon laser "
+                    "on a firearm without a stock laser");
             }
         } else {
             Log("gun-light assist unavailable on this game build; shield light will only work on firearms that "

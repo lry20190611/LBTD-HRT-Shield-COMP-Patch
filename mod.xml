@@ -4,6 +4,6 @@
     author="20190611"
     description="Lets Light Blind - Tactical Dazzle use an equipped shield's shield_light attachment as the tactical-light origin, so LBTD's light, strobe, cone and flashbang-style blinding work on HRT shields. Requires Light Blind - Tactical Dazzle (dk2_lightblind.dll). Shield bindings are configured in the mod's settings.ini under the dk2ml folder. When both a weapon light and a shield light are available, the shield origin takes priority."
     tags="Native DLL code,Other"
-    changeNotes="1.0.0 - First release: configurable shield bindings, shield_light helper origin, LBTD light/strobe/blind reuse, gun-light assist for shield operators carrying a firearm without a stock light."
+    changeNotes="1.0.1 - Compose the shield helper's matGlobal with the character world transform; suppress the artificial weapon laser on guns without a stock laser when gun-light assist is active. 1.0.0 - First release: configurable shield bindings, shield_light helper origin, LBTD light/strobe/blind reuse."
     languageMod=""
 />
