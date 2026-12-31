@@ -268,7 +268,7 @@ constexpr const char* kDefaultConfig =
     "; Centimetres: height (up +), back (behind +), side (right +). 0,0,0 is the exact shield_light helper.\r\n"
     "HRT Shield HS Lvl IIIA=0.60,-6.70,-3.80\r\n"
     "HRT Shield Rifle Lvl III++=6.70,-7.30,-3.80\r\n"
-    "FBI Shield HS Lvl IIIA=0.60,-0.70,-3.80\r\n"
+    "FBI Shield HS Lvl IIIA=0.60,-6.70,-3.80\r\n"
     "\r\n"
     "[shield_light]\r\n"
     "; Default multipliers for shields without their own [shield_beam_scales] entry (1.0 = use LBTD's setting).\r\n"
@@ -289,7 +289,7 @@ constexpr const char* kDefaultConfig =
     "; Extra columns are visual-only; the main LBTD beam keeps blind/strobe logic.\r\n"
     "HRT Shield HS Lvl IIIA=2,36.90\r\n"
     "HRT Shield Rifle Lvl III++=4,3.70\r\n"
-    "FBI Shield HS Lvl IIIA=1,5.00\r\n";
+    "FBI Shield HS Lvl IIIA=2,36.90\r\n";
 
 } // namespace
 
@@ -300,7 +300,7 @@ Config BuiltinConfig()
     config.bindings = {
         {"HRT Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -6.70f, -3.80f}, false, 2, 36.90f},
         {"HRT Shield Rifle Lvl III++", kDefaultHelper, {6.70f, -7.30f, -3.80f}, false, 4, 3.70f},
-        {"FBI Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -0.70f, -3.80f}, false, 1, 5.00f},
+        {"FBI Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -6.70f, -3.80f}, false, 2, 36.90f},
     };
     return config;
 }

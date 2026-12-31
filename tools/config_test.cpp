@@ -42,14 +42,24 @@ int main()
         !Near(defaultHs->offset.sideCm, -3.80f) || !defaultRifle ||
         !Near(defaultRifle->offset.heightCm, 6.70f) || !Near(defaultRifle->offset.backCm, -7.30f) ||
         !Near(defaultRifle->offset.sideCm, -3.80f) || !defaultFbi ||
-        !Near(defaultFbi->offset.heightCm, 0.60f) || !Near(defaultFbi->offset.backCm, -0.70f) ||
+        !Near(defaultFbi->offset.heightCm, 0.60f) || !Near(defaultFbi->offset.backCm, -6.70f) ||
         !Near(defaultFbi->offset.sideCm, -3.80f)) {
         return Fail("default tuned offsets");
     }
     if (defaultHs->beamCount != 2 || !Near(defaultHs->beamSpacingCm, 36.90f) || defaultRifle->beamCount != 4 ||
-        !Near(defaultRifle->beamSpacingCm, 3.70f) || defaultFbi->beamCount != 1 ||
-        !Near(defaultFbi->beamSpacingCm, 5.0f)) {
+        !Near(defaultRifle->beamSpacingCm, 3.70f) || defaultFbi->beamCount != 2 ||
+        !Near(defaultFbi->beamSpacingCm, 36.90f)) {
         return Fail("default extra beams");
+    }
+    if (!Near(defaultHs->offset.heightCm, defaultFbi->offset.heightCm) ||
+        !Near(defaultHs->offset.backCm, defaultFbi->offset.backCm) ||
+        !Near(defaultHs->offset.sideCm, defaultFbi->offset.sideCm) ||
+        defaultHs->beamCount != defaultFbi->beamCount ||
+        !Near(defaultHs->beamSpacingCm, defaultFbi->beamSpacingCm) ||
+        !Near(defaultHs->beamStyle.rangeScale, defaultFbi->beamStyle.rangeScale) ||
+        !Near(defaultHs->beamStyle.widthScale, defaultFbi->beamStyle.widthScale) ||
+        !Near(defaultHs->beamStyle.coneLengthScale, defaultFbi->beamStyle.coneLengthScale)) {
+        return Fail("FBI and HRT HS defaults must match");
     }
     for (const ShieldBinding& binding : defaults.bindings) {
         if (!Near(binding.beamStyle.rangeScale, 1.5f) || !Near(binding.beamStyle.widthScale, 2.0f) ||
@@ -65,9 +75,14 @@ int main()
         !Near(builtinHs->beamSpacingCm, 36.90f) || !builtinRifle ||
         !Near(builtinRifle->offset.backCm, -7.30f) || builtinRifle->beamCount != 4 ||
         !Near(builtinRifle->beamSpacingCm, 3.70f) || !builtinFbi ||
-        !Near(builtinFbi->offset.backCm, -0.70f) || builtinFbi->beamCount != 1 ||
-        !Near(builtinFbi->beamSpacingCm, 5.0f)) {
+        !Near(builtinFbi->offset.backCm, -6.70f) || builtinFbi->beamCount != 2 ||
+        !Near(builtinFbi->beamSpacingCm, 36.90f)) {
         return Fail("built-in defaults");
+    }
+    if (!Near(builtinHs->offset.backCm, builtinFbi->offset.backCm) ||
+        builtinHs->beamCount != builtinFbi->beamCount ||
+        !Near(builtinHs->beamSpacingCm, builtinFbi->beamSpacingCm)) {
+        return Fail("built-in FBI and HRT HS defaults must match");
     }
 
     constexpr std::string_view custom = R"INI(
