@@ -30,6 +30,19 @@ bool EqualsNoCase(std::string_view a, std::string_view b)
     return true;
 }
 
+bool ContainsNoCase(std::string_view haystack, std::string_view needle)
+{
+    if (needle.empty()) {
+        return true;
+    }
+    for (size_t i = 0; i + needle.size() <= haystack.size(); ++i) {
+        if (EqualsNoCase(haystack.substr(i, needle.size()), needle)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 std::string LowerAscii(std::string text)
 {
     for (char& c : text) {
@@ -372,6 +385,10 @@ ShieldXmlDiscovery DiscoverShieldLightShields(const std::vector<std::filesystem:
             continue;
         }
         ++result.xmlFilesRead;
+        // Most equipment XML contains no shield at all; avoid parsing those files in detail.
+        if (!ContainsNoCase(xml, "<Shield") || !ContainsNoCase(xml, attachSlot)) {
+            continue;
+        }
         for (const ShieldXmlEntry& entry : ParseShieldXml(xml)) {
             ++result.shieldTemplates;
             const bool matches =
