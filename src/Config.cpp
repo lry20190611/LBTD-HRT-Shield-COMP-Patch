@@ -224,7 +224,7 @@ constexpr const char* kDefaultConfig =
     "enabled=1\r\n"
     "force_gun_light=1\r\n"
     "auto_detect=1\r\n"
-    "debug_log=0\r\n"
+    "debug_log=1\r\n"
     "\r\n"
     "[shields]\r\n"
     "HRT Shield HS Lvl IIIA=shield_light\r\n"
@@ -235,8 +235,8 @@ constexpr const char* kDefaultConfig =
     "\r\n"
     "[shield_offsets]\r\n"
     "; Centimetres: height (up +), back (behind +), side (right +). 0,0,0 is the exact shield_light helper.\r\n"
-    "HRT Shield HS Lvl IIIA=0.60,-0.70,-3.80\r\n"
-    "HRT Shield Rifle Lvl III++=6.70,0.00,-3.80\r\n"
+    "HRT Shield HS Lvl IIIA=0.60,-6.70,-3.80\r\n"
+    "HRT Shield Rifle Lvl III++=6.70,-7.30,-3.80\r\n"
     "FBI Shield HS Lvl IIIA=0.60,-0.70,-3.80\r\n"
     "\r\n"
     "[shield_light]\r\n"
@@ -247,10 +247,10 @@ constexpr const char* kDefaultConfig =
     "cone_length_scale=2.00\r\n"
     "\r\n"
     "[shield_beams]\r\n"
-    "; Total light columns (1..5, including the main LBTD beam), spacing in cm (0..30) along the light's right axis.\r\n"
+    "; Total light columns (1..5, including the main LBTD beam), spacing in cm (0..50) along the light's right axis.\r\n"
     "; Extra columns are visual-only; the main LBTD beam keeps blind/strobe logic.\r\n"
-    "HRT Shield HS Lvl IIIA=1,5.00\r\n"
-    "HRT Shield Rifle Lvl III++=1,5.00\r\n"
+    "HRT Shield HS Lvl IIIA=2,30.00\r\n"
+    "HRT Shield Rifle Lvl III++=4,3.70\r\n"
     "FBI Shield HS Lvl IIIA=1,5.00\r\n";
 
 } // namespace
@@ -258,10 +258,11 @@ constexpr const char* kDefaultConfig =
 Config BuiltinConfig()
 {
     Config config;
+    config.debugLog = true;
     config.bindings = {
-        {"HRT Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -0.70f, -3.80f}, false},
-        {"HRT Shield Rifle Lvl III++", kDefaultHelper, {6.70f, 0.00f, -3.80f}, false},
-        {"FBI Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -0.70f, -3.80f}, false},
+        {"HRT Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -6.70f, -3.80f}, false, 2, 30.00f},
+        {"HRT Shield Rifle Lvl III++", kDefaultHelper, {6.70f, -7.30f, -3.80f}, false, 4, 3.70f},
+        {"FBI Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -0.70f, -3.80f}, false, 1, 5.00f},
     };
     return config;
 }
@@ -489,7 +490,7 @@ std::string UpdateShieldLightSection(std::string_view existingConfig, const Conf
 std::string UpdateShieldBeamsSection(std::string_view existingConfig, const Config& config)
 {
     std::vector<std::string> body = {
-        "; Total light columns (1..5, including the main LBTD beam), spacing in cm (0..30) along the light's right "
+        "; Total light columns (1..5, including the main LBTD beam), spacing in cm (0..50) along the light's right "
         "axis.",
         "; Extra columns are visual-only; the main LBTD beam keeps blind/strobe logic.",
     };

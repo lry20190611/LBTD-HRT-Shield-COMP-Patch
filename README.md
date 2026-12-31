@@ -2,7 +2,7 @@
 
 Door Kickers 2 的 dk2ml 原生插件，把 **Light Blind - Tactical Dazzle（LBTD）** 的战术灯、爆闪、光锥、护眼致盲与闪光弹式眩晕接到盾牌上。
 
-它不改写 LBTD，也不复制一整套灯光/致盲实现：补丁只把 LBTD 自己 `Lights_Show` 使用的发光位置改到盾牌的 `shield_light` 挂点，其余仍由 LBTD 计算。1.1.0 起会自动识别装备 XML 中使用 `attachSlot="shield_light"` 的盾牌，并提供游戏内位置调整面板；1.2.0 起可为盾牌灯单独放大照明范围、光束宽度和可见光锥；1.3.0 将盾灯光束宽度倍率上限提升到 4.0x，并把调好的 HRT 盾牌位置和 FBI 复制值写入默认配置；1.4.0 起每面盾牌还可设置 1–5 束可见光柱的数量与间距，额外光柱是只用 LBTD 外观模板的纯视觉层，不增加致盲/眩晕判定，也不改动 LBTD 的灯光槽。
+它不改写 LBTD，也不复制一整套灯光/致盲实现：补丁只把 LBTD 自己 `Lights_Show` 使用的发光位置改到盾牌的 `shield_light` 挂点，其余仍由 LBTD 计算。1.1.0 起会自动识别装备 XML 中使用 `attachSlot="shield_light"` 的盾牌，并提供游戏内位置调整面板；1.2.0 起可为盾牌灯单独放大照明范围、光束宽度和可见光锥；1.3.0 将盾灯光束宽度倍率上限提升到 4.0x，并把调好的 HRT 盾牌位置和 FBI 复制值写入默认配置；1.4.0 起每面盾牌还可设置 1–5 束可见光柱的数量与间距，额外光柱是只用 LBTD 外观模板的纯视觉层，不增加致盲/眩晕判定，也不改动 LBTD 的灯光槽；1.4.1 将光柱间距上限提高到 50 cm，并把当前调好的盾牌偏移与光柱默认值写入默认配置。
 
 ## 前置条件
 
@@ -59,12 +59,12 @@ LBTD 的 `LightStyle` 有几个与“灯光射出范围”有关的参数：
 
 ### 多光柱（1.4.0）
 
-每面盾牌可以设置 1–5 束可见光柱（数量包含 LBTD 主光柱），以及相邻光柱的间距（`0–30 cm`）：
+每面盾牌可以设置 1–5 束可见光柱（数量包含 LBTD 主光柱），以及相邻光柱的间距（`0–50 cm`）：
 
 ```ini
 [shield_beams]
-HRT Shield HS Lvl IIIA=3,5.00
-HRT Shield Rifle Lvl III++=1,5.00
+HRT Shield HS Lvl IIIA=2,30.00
+HRT Shield Rifle Lvl III++=4,3.70
 FBI Shield HS Lvl IIIA=1,5.00
 ```
 
@@ -134,7 +134,7 @@ HRT 盾手（例如 `HRT Shield HS Lvl IIIA`）默认可能拿一把没有 `hasL
 enabled=1
 force_gun_light=1
 auto_detect=1
-debug_log=0
+debug_log=1
 
 [shields]
 HRT Shield HS Lvl IIIA=shield_light
@@ -142,8 +142,8 @@ HRT Shield Rifle Lvl III++=shield_light
 FBI Shield HS Lvl IIIA=shield_light
 
 [shield_offsets]
-HRT Shield HS Lvl IIIA=0.60,-0.70,-3.80
-HRT Shield Rifle Lvl III++=6.70,0.00,-3.80
+HRT Shield HS Lvl IIIA=0.60,-6.70,-3.80
+HRT Shield Rifle Lvl III++=6.70,-7.30,-3.80
 FBI Shield HS Lvl IIIA=0.60,-0.70,-3.80
 
 [shield_light]
@@ -152,10 +152,10 @@ width_scale=2.00
 cone_length_scale=2.00
 
 [shield_beams]
-; Total light columns (1..5, including the main LBTD beam), spacing in cm (0..30) along the light's right axis.
+; Total light columns (1..5, including the main LBTD beam), spacing in cm (0..50) along the light's right axis.
 ; Extra columns are visual-only; the main LBTD beam keeps blind/strobe logic.
-HRT Shield HS Lvl IIIA=1,5.00
-HRT Shield Rifle Lvl III++=1,5.00
+HRT Shield HS Lvl IIIA=2,30.00
+HRT Shield Rifle Lvl III++=4,3.70
 FBI Shield HS Lvl IIIA=1,5.00
 
 ```
@@ -192,7 +192,7 @@ My New Shield=1.50,-2.00,3.50
 - `0,0,0` 表示精确使用 `shield_light` helper 的世界坐标。
 - 范围：上下 `-20..20` cm，后/前 `-20..50` cm，右/左 `-20..20` cm。
 - 没有写偏移条目的已绑定盾牌使用 `0,0,0`。
-- 1.3.0 的默认配置保存了游戏内调好的 HRT HS / HRT Rifle 偏移。`FBI Shield HS Lvl IIIA` 在 XML 中使用与 `HRT Shield HS Lvl IIIA` 相同的 `hs_shield_hrt.khm` 模型和 `shield_light` attachSlot，因此复制了 HRT HS 的偏移。
+- 1.4.1 的默认偏移采用当前运行配置：`HRT Shield HS Lvl IIIA = 0.60,-6.70,-3.80`，`HRT Shield Rifle Lvl III++ = 6.70,-7.30,-3.80`，`FBI Shield HS Lvl IIIA = 0.60,-0.70,-3.80`。`FBI Shield HS Lvl IIIA` 在 XML 中使用与 `HRT Shield HS Lvl IIIA` 相同的 `hs_shield_hrt.khm` 模型和 `shield_light` attachSlot，但默认保留了 FBI 自己的后/前值。
 
 ### 盾牌灯光范围倍率
 
@@ -216,11 +216,11 @@ cone_length_scale=2.00
 
 ```ini
 [shield_beams]
-HRT Shield HS Lvl IIIA=3,5.00
+HRT Shield HS Lvl IIIA=2,30.00
 ```
 
-- 数量含 LBTD 主光柱，范围 `1..5`；默认 `1`（只有主光柱，不创建额外精灵）。设为 `3` 即额外显示两束，设为 `5` 即额外显示四束。
-- 间距沿灯光方向的水平右轴，范围 `0..30 cm`，默认 `5.00`。间距为 0 时所有光柱重合。
+- 数量含 LBTD 主光柱，范围 `1..5`。1.4.1 的默认值：`HRT Shield HS Lvl IIIA` 为 `2,30.00`（额外一束），`HRT Shield Rifle Lvl III++` 为 `4,3.70`（额外三束），`FBI Shield HS Lvl IIIA` 为 `1,5.00`（仅主光柱）。设为 `3` 即额外显示两束，设为 `5` 即额外显示四束；设为 `1` 时不创建额外精灵。
+- 间距沿灯光方向的水平右轴，范围 `0..50 cm`；没有写 `[shield_beams]` 条目的盾牌使用 `5.00 cm`。1.4.1 的三个默认值如上面所示。间距为 0 时所有光柱重合。
 - 整排以该盾牌调好的灯光点为几何中心；偶数数量时主光柱偏移半个间距。
 - 这是逐盾牌保存的，与 `[shield_light]` 里所有盾牌共用的范围/宽度/光锥倍率不同。
 - 光柱数量与间距只在 `Lights_Show` 被 LBTD 调用时渲染；主灯本身不亮时不会因为配置了数量而单独亮起。
@@ -233,7 +233,7 @@ HRT Shield HS Lvl IIIA=3,5.00
 | `enabled` | `1` | 总开关。关闭后不安装任何 hook。 |
 | `force_gun_light` | `1` | 盾手当前枪械没有原生灯时，临时把它按带灯处理，让 LBTD 能生成盾灯光源；结束时隐藏因此产生的枪械激光。 |
 | `auto_detect` | `1` | 自动扫描已安装装备 XML，绑定使用 `attachSlot="shield_light"` 的盾牌。 |
-| `debug_log` | `0` | 输出首次到达的 LBTD `Lights_Show` 调用、绑定列表和自动识别到的新增绑定；缺失 helper 与原点拒绝会直接以普通日志报告。 |
+| `debug_log` | `1` | 输出首次到达的 LBTD `Lights_Show` 调用、绑定列表和自动识别到的新增绑定；缺失 helper 与原点拒绝会直接以普通日志报告。不需要这些诊断日志时可改为 `0`。 |
 
 ## 游戏内调整位置
 
@@ -241,8 +241,8 @@ HRT Shield HS Lvl IIIA=3,5.00
 
 1. 在 `Shield` 下拉框中选择要调整的盾牌（列表包含手动绑定和自动识别的盾牌）。
 2. 拖动三个位置滑块实时调整该盾牌的灯光原点。灯光由 LBTD 每帧重新计算，调整立即生效。
-3. `Beam count`（1–5，含 LBTD 主光柱）和 `Beam spacing`（0–30 cm）按当前盾牌调整额外可见光柱；默认 `1, 5.00`。调到 2 或以上会立即出现额外光柱。
-4. `Reset extra columns` 恢复该盾牌的光柱数量和间距。
+3. `Beam count`（1–5，含 LBTD 主光柱）和 `Beam spacing`（0–50 cm）按当前盾牌调整额外可见光柱。默认值因盾牌而异：HRT HS `2, 30.00`、HRT Rifle `4, 3.70`、FBI `1, 5.00`；调到 2 或以上会立即出现额外光柱。
+4. `Reset extra columns` 恢复为 `1, 5.00`（仅主光柱），不是恢复 1.4.1 的逐盾牌默认值；要回到默认预设，请按第 3 步填写或重新复制默认配置。
 5. 同一面板下方还有 `Range / Beam width / Cone length multiplier` 三个滑块，对所有盾牌生效；默认 `1.5x / 2.0x / 2.0x`。
 6. `Reset this shield to 0, 0, 0` 恢复该盾牌的位置；`Reset beam multipliers` 恢复默认倍率。
 7. 点击 `Close` 或关闭窗口。修改会在停止拖动约 0.5 秒后自动保存到用户配置的 `[shield_offsets]`、`[shield_beams]` 和 `[shield_light]`，关闭窗口时立即保存。这三个段落以外的内容、手动绑定和注释不会被重写。
@@ -272,7 +272,7 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 启用并重启后，`dk2ml.log` 中应出现类似：
 
 ```text
-[LBTD_HRT_Shield_COMP_Patch.dll] config: ...\LBTD_HRT_Shield_COMP_Patch\settings.ini (3 manual shield binding(s), enabled=1, force_gun_light=1, auto_detect=1, debug_log=0)
+[LBTD_HRT_Shield_COMP_Patch.dll] config: ...\LBTD_HRT_Shield_COMP_Patch\settings.ini (3 manual shield binding(s), enabled=1, force_gun_light=1, auto_detect=1, debug_log=1)
 [LBTD_HRT_Shield_COMP_Patch.dll] shield light beam scale: range 1.50x, width 2.00x, cone length 2.00x
 [LBTD_HRT_Shield_COMP_Patch.dll] auto-detect: N equipment XML file(s) read, M shield template(s), K with attachSlot 'shield_light'; U unique shield(s), added A binding(s), total T
 [LBTD_HRT_Shield_COMP_Patch.dll] ready: LBTD Lights_Show RVA 0x19040 via phase constant xref + pdata; 3 shield binding(s); force_gun_light=1; extra_visual_columns=1; shield origin has priority over the firearm light
@@ -293,7 +293,7 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 5. 用 `debug_log=1` 还可看到 `LBTD Lights_Show reached for human ...`，用于确认 LBTD 的灯光调用确实到达了补丁；
 6. 检查 LBTD 对当前武器是否明确关闭了灯光。
 
-仓库自带三组离线测试：`tools\locate_test.cpp` 在已安装 LBTD 和两套源码构建上定位 `Lights_Show`；`tools\config_test.cpp` 验证配置解析、位置/光束倍率与光柱数量/间距钳制、自动识别后偏移应用和保存格式；`tools\discovery_test.cpp` 验证盾牌 XML 解析和 `attachSlot="shield_light"` 识别。dk2ml 的 `symtest` 对最终 DLL 的 manifest、PDB 字段解析、ImGui 绑定和初始化 dry-run 通过。**1.4.0 的额外可见光柱尚未由我在游戏内实测**，首次启用后请按上面的画面确认。
+仓库自带三组离线测试：`tools\locate_test.cpp` 在已安装 LBTD 和两套源码构建上定位 `Lights_Show`；`tools\config_test.cpp` 验证配置解析、位置/光束倍率与光柱数量/间距钳制、自动识别后偏移应用和保存格式；`tools\discovery_test.cpp` 验证盾牌 XML 解析和 `attachSlot="shield_light"` 识别。dk2ml 的 `symtest` 对最终 DLL 的 manifest、PDB 字段解析、ImGui 绑定和初始化 dry-run 通过。**1.4.1 的额外可见光柱、50 cm 间距上限和更新后的默认值尚未由我在游戏内实测**，首次启用后请按上面的画面确认。
 
 ## 已知限制
 
@@ -303,7 +303,7 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 - 额外光柱是纯视觉层：不投射阴影，不增加致盲/眩晕/喊叫判定，也不触发额外的声音或 TTL。
 - 所有额外光柱共用主光柱的射程和墙体截断距离（`reachM`），不会各自做射线检测；主光柱被墙挡住时，整排光柱停在相同距离。
 - 额外光柱沿灯光瞄准方向的水平右向量排成一行，数组本身不随光锥俯仰旋转；每束光锥仍与主光柱指向相同方向。
-- 额外光柱的数量（`1..5`，含主光柱，默认 `1`）和间距（`0..30 cm`，默认 `5.00`）按盾牌保存；数量为 `1` 时不创建额外实体。上限是 5，不是任意数量。
+- 额外光柱的数量（`1..5`，含主光柱）和间距（`0..50 cm`）按盾牌保存。1.4.1 默认值见上（HRT HS `2,30.00`、HRT Rifle `4,3.70`、FBI `1,5.00`），未配置 `[shield_beams]` 条目的盾牌默认 `1,5.00`；数量为 `1` 时不创建额外实体。数量上限是 5，不是任意数量。
 - 额外光柱的外观依赖 LBTD 的 `dk2ml_vlasers_glow` / `dk2ml_vlasers_cone` 模板和当前 `LightStyle` 的可见性参数；如果这些模板缺失，只停用额外光柱，主光柱仍正常。
 - 范围倍率依赖 LBTD 内部的 `LightStyle` 字段布局。补丁会校验布局特征；无法识别时只停用范围倍率并输出警告，不影响位置替换和致盲逻辑本身。
 - 增大射程/宽度会同时增大盾灯的致盲距离/致盲锥，因为 LBTD 使用同一份 `LightStyle` 参数。

@@ -25,27 +25,42 @@ int main()
     Config defaults;
     ParseConfigText(DefaultConfigText(), defaults);
     ApplyOffsets(defaults);
+    ApplyBeamSettings(defaults);
     if (defaults.bindings.size() != 3 || !defaults.enabled || !defaults.forceGunLight || !defaults.autoDetect ||
-        defaults.debugLog) {
+        !defaults.debugLog) {
         return Fail("default values");
     }
     if (!Near(defaults.shieldLight.rangeScale, 1.5f) || !Near(defaults.shieldLight.widthScale, 2.0f) ||
-        !Near(defaults.shieldLight.coneLengthScale, 2.0f)) {
+        !Near(defaults.shieldLight.coneLengthScale, 2.0f) || !Near(kShieldBeamSpacingMaxCm, 50.0f)) {
         return Fail("default shield beam scales");
     }
     const ShieldBinding* defaultHs = FindBinding(defaults, "HRT Shield HS Lvl IIIA");
     const ShieldBinding* defaultRifle = FindBinding(defaults, "HRT Shield Rifle Lvl III++");
     const ShieldBinding* defaultFbi = FindBinding(defaults, "FBI Shield HS Lvl IIIA");
-    if (!defaultHs || !Near(defaultHs->offset.heightCm, 0.60f) || !Near(defaultHs->offset.backCm, -0.70f) ||
+    if (!defaultHs || !Near(defaultHs->offset.heightCm, 0.60f) || !Near(defaultHs->offset.backCm, -6.70f) ||
         !Near(defaultHs->offset.sideCm, -3.80f) || !defaultRifle ||
-        !Near(defaultRifle->offset.heightCm, 6.70f) || !Near(defaultRifle->offset.backCm, 0.0f) ||
+        !Near(defaultRifle->offset.heightCm, 6.70f) || !Near(defaultRifle->offset.backCm, -7.30f) ||
         !Near(defaultRifle->offset.sideCm, -3.80f) || !defaultFbi ||
         !Near(defaultFbi->offset.heightCm, 0.60f) || !Near(defaultFbi->offset.backCm, -0.70f) ||
         !Near(defaultFbi->offset.sideCm, -3.80f)) {
         return Fail("default tuned offsets");
     }
-    for (const ShieldBinding& binding : defaults.bindings) {
-        if (binding.beamCount != 1 || !Near(binding.beamSpacingCm, 5.0f)) return Fail("default extra beams");
+    if (defaultHs->beamCount != 2 || !Near(defaultHs->beamSpacingCm, 30.0f) || defaultRifle->beamCount != 4 ||
+        !Near(defaultRifle->beamSpacingCm, 3.70f) || defaultFbi->beamCount != 1 ||
+        !Near(defaultFbi->beamSpacingCm, 5.0f)) {
+        return Fail("default extra beams");
+    }
+    const Config builtin = BuiltinConfig();
+    const ShieldBinding* builtinHs = FindBinding(builtin, "HRT Shield HS Lvl IIIA");
+    const ShieldBinding* builtinRifle = FindBinding(builtin, "HRT Shield Rifle Lvl III++");
+    const ShieldBinding* builtinFbi = FindBinding(builtin, "FBI Shield HS Lvl IIIA");
+    if (!builtin.debugLog || !builtinHs || !Near(builtinHs->offset.backCm, -6.70f) || builtinHs->beamCount != 2 ||
+        !Near(builtinHs->beamSpacingCm, 30.0f) || !builtinRifle ||
+        !Near(builtinRifle->offset.backCm, -7.30f) || builtinRifle->beamCount != 4 ||
+        !Near(builtinRifle->beamSpacingCm, 3.70f) || !builtinFbi ||
+        !Near(builtinFbi->offset.backCm, -0.70f) || builtinFbi->beamCount != 1 ||
+        !Near(builtinFbi->beamSpacingCm, 5.0f)) {
+        return Fail("built-in defaults");
     }
 
     constexpr std::string_view custom = R"INI(

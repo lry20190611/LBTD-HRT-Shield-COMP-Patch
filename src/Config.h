@@ -23,7 +23,7 @@ constexpr float kShieldConeLengthScaleMax = 3.0f;
 constexpr int kShieldBeamCountMin = 1;
 constexpr int kShieldBeamCountMax = 5;
 constexpr float kShieldBeamSpacingMinCm = 0.0f;
-constexpr float kShieldBeamSpacingMaxCm = 30.0f;
+constexpr float kShieldBeamSpacingMaxCm = 50.0f;
 constexpr float kDefaultShieldBeamSpacingCm = 5.0f;
 
 struct ShieldOffset {
