@@ -13,6 +13,13 @@ constexpr float kShieldBackMaxCm = 50.0f;
 constexpr float kShieldSideMinCm = -20.0f;
 constexpr float kShieldSideMaxCm = 20.0f;
 
+constexpr float kShieldRangeScaleMin = 0.5f;
+constexpr float kShieldRangeScaleMax = 3.0f;
+constexpr float kShieldWidthScaleMin = 0.5f;
+constexpr float kShieldWidthScaleMax = 2.0f;
+constexpr float kShieldConeLengthScaleMin = 0.5f;
+constexpr float kShieldConeLengthScaleMax = 3.0f;
+
 struct ShieldOffset {
     float heightCm = 0.0f; // up positive
     float backCm = 0.0f;   // behind the light's aim direction positive
@@ -26,11 +33,18 @@ struct ShieldBinding {
     bool autoDetected = false;
 };
 
+struct ShieldLightStyle {
+    float rangeScale = 1.5f;       // LBTD light range; shield lights reach farther than gun lights by default
+    float widthScale = 1.0f;       // LBTD beam/spot width
+    float coneLengthScale = 2.0f;  // LBTD visible beam-cone length
+};
+
 struct Config {
     bool enabled = true;
     bool forceGunLight = true;
     bool autoDetect = true;
     bool debugLog = false;
+    ShieldLightStyle shieldLight;
     std::vector<ShieldBinding> bindings;
     std::vector<std::string> disabledShields;
 
@@ -55,3 +69,6 @@ void AddOrReplaceBinding(Config& config, const std::string& shield, const std::s
 
 // Replaces only the [shield_offsets] section in the existing text. All other sections and comments are kept.
 std::string UpdateOffsetsSection(std::string_view existingConfig, const Config& config);
+
+// Replaces only the [shield_light] section, keeping all other text.
+std::string UpdateShieldLightSection(std::string_view existingConfig, const Config& config);

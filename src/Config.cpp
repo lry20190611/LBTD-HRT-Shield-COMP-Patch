@@ -115,6 +115,69 @@ bool ParseOffset(std::string_view text, ShieldOffset& offset)
     return true;
 }
 
+float ParseStoredFloat(std::string_view text, float fallback, float min, float max)
+{
+    const std::string value = Unquote(std::string(text));
+    const char* begin = value.c_str();
+    char* end = nullptr;
+    const float parsed = std::strtof(begin, &end);
+    if (end == begin || !std::isfinite(parsed)) {
+        return fallback;
+    }
+    while (*end == ' ' || *end == '\t') {
+        ++end;
+    }
+    if (*end != '\0') {
+        return fallback;
+    }
+    return ClampOffset(parsed, min, max);
+}
+
+std::string ReplaceSection(std::string_view existingConfig, std::string_view wantedSection,
+                           const std::vector<std::string>& bodyLines)
+{
+    const std::string wanted = LowerAscii(std::string(wantedSection));
+    std::vector<std::string> kept;
+    bool skipping = false;
+    size_t position = 0;
+    while (position <= existingConfig.size()) {
+        size_t end = existingConfig.find('\n', position);
+        if (end == std::string_view::npos) {
+            end = existingConfig.size();
+        }
+        size_t lineEnd = end;
+        if (lineEnd > position && existingConfig[lineEnd - 1] == '\r') {
+            --lineEnd;
+        }
+        const std::string line(existingConfig.substr(position, lineEnd - position));
+        position = end == existingConfig.size() ? existingConfig.size() + 1 : end + 1;
+        const std::string trimmed = Trim(line);
+        if (trimmed.size() >= 2 && trimmed.front() == '[' && trimmed.back() == ']') {
+            const std::string section = LowerAscii(Trim(std::string_view(trimmed).substr(1, trimmed.size() - 2)));
+            skipping = section == wanted;
+        }
+        if (!skipping) {
+            kept.push_back(line);
+        }
+    }
+    while (!kept.empty() && Trim(kept.back()).empty()) {
+        kept.pop_back();
+    }
+    if (!kept.empty()) {
+        kept.push_back({});
+    }
+    kept.push_back("[" + std::string(wantedSection) + "]");
+    kept.insert(kept.end(), bodyLines.begin(), bodyLines.end());
+
+    std::string out;
+    out.reserve(existingConfig.size() + 512);
+    for (const std::string& keptLine : kept) {
+        out += keptLine;
+        out += "\r\n";
+    }
+    return out;
+}
+
 constexpr const char* kDefaultConfig =
     "; LBTD & HRT Shield COMP Patch\r\n"
     ";\r\n"
@@ -141,7 +204,14 @@ constexpr const char* kDefaultConfig =
     "; Centimetres: height (up +), back (behind +), side (right +). 0,0,0 is the exact shield_light helper.\r\n"
     "HRT Shield HS Lvl IIIA=0.00,0.00,0.00\r\n"
     "HRT Shield Rifle Lvl III++=0.00,0.00,0.00\r\n"
-    "FBI Shield HS Lvl IIIA=0.00,0.00,0.00\r\n";
+    "FBI Shield HS Lvl IIIA=0.00,0.00,0.00\r\n"
+    "\r\n"
+    "[shield_light]\r\n"
+    "; Multipliers on LBTD's current light style for shield lights only (1.0 = use LBTD's setting).\r\n"
+    "; Range also controls how far this tactical light can blind.\r\n"
+    "range_scale=1.50\r\n"
+    "width_scale=1.00\r\n"
+    "cone_length_scale=2.00\r\n";
 
 } // namespace
 
@@ -262,6 +332,22 @@ void ParseConfigText(std::string_view text, Config& config)
             if (!replaced) {
                 config.offsets.push_back({shield, offset});
             }
+        } else if (section == "shield_light") {
+            if (equals == std::string::npos) {
+                continue;
+            }
+            const std::string key = LowerAscii(Trim(std::string_view(line).substr(0, equals)));
+            const std::string value = line.substr(equals + 1);
+            if (key == "range_scale") {
+                config.shieldLight.rangeScale =
+                    ParseStoredFloat(value, config.shieldLight.rangeScale, kShieldRangeScaleMin, kShieldRangeScaleMax);
+            } else if (key == "width_scale") {
+                config.shieldLight.widthScale =
+                    ParseStoredFloat(value, config.shieldLight.widthScale, kShieldWidthScaleMin, kShieldWidthScaleMax);
+            } else if (key == "cone_length_scale") {
+                config.shieldLight.coneLengthScale = ParseStoredFloat(
+                    value, config.shieldLight.coneLengthScale, kShieldConeLengthScaleMin, kShieldConeLengthScaleMax);
+            }
         }
     }
 }
@@ -295,50 +381,32 @@ const ShieldBinding* FindBinding(const Config& config, std::string_view shield)
 
 std::string UpdateOffsetsSection(std::string_view existingConfig, const Config& config)
 {
-    std::vector<std::string> kept;
-    bool skippingOffsets = false;
-    size_t position = 0;
-    while (position <= existingConfig.size()) {
-        size_t end = existingConfig.find('\n', position);
-        if (end == std::string_view::npos) {
-            end = existingConfig.size();
-        }
-        size_t lineEnd = end;
-        if (lineEnd > position && existingConfig[lineEnd - 1] == '\r') {
-            --lineEnd;
-        }
-        const std::string line(existingConfig.substr(position, lineEnd - position));
-        position = end == existingConfig.size() ? existingConfig.size() + 1 : end + 1;
-        const std::string trimmed = Trim(line);
-        if (trimmed.size() >= 2 && trimmed.front() == '[' && trimmed.back() == ']') {
-            const std::string section = LowerAscii(Trim(std::string_view(trimmed).substr(1, trimmed.size() - 2)));
-            skippingOffsets = section == "shield_offsets";
-        }
-        if (!skippingOffsets) {
-            kept.push_back(line);
-        }
-    }
-    while (!kept.empty() && Trim(kept.back()).empty()) {
-        kept.pop_back();
-    }
-    if (!kept.empty()) {
-        kept.push_back({});
-    }
-    kept.push_back("[shield_offsets]");
-    kept.push_back("; Centimetres: height (up +), back (behind +), side (right +). 0,0,0 is the exact "
-                   "shield_light helper.");
+    std::vector<std::string> body;
+    body.emplace_back("; Centimetres: height (up +), back (behind +), side (right +). 0,0,0 is the exact "
+                      "shield_light helper.");
     char line[1024];
     for (const ShieldBinding& binding : config.bindings) {
         std::snprintf(line, sizeof(line), "%s=%.2f,%.2f,%.2f", binding.shield.c_str(), binding.offset.heightCm,
                       binding.offset.backCm, binding.offset.sideCm);
-        kept.emplace_back(line);
+        body.emplace_back(line);
     }
+    return ReplaceSection(existingConfig, "shield_offsets", body);
+}
 
-    std::string out;
-    out.reserve(existingConfig.size() + 512);
-    for (const std::string& keptLine : kept) {
-        out += keptLine;
-        out += "\r\n";
-    }
-    return out;
+std::string UpdateShieldLightSection(std::string_view existingConfig, const Config& config)
+{
+    char range[64] = {};
+    char width[64] = {};
+    char coneLength[64] = {};
+    std::snprintf(range, sizeof(range), "range_scale=%.2f", config.shieldLight.rangeScale);
+    std::snprintf(width, sizeof(width), "width_scale=%.2f", config.shieldLight.widthScale);
+    std::snprintf(coneLength, sizeof(coneLength), "cone_length_scale=%.2f", config.shieldLight.coneLengthScale);
+    const std::vector<std::string> body = {
+        "; Multipliers on LBTD's current light style for shield lights only (1.0 = use LBTD's setting).",
+        "; Range also controls how far this tactical light can blind.",
+        range,
+        width,
+        coneLength,
+    };
+    return ReplaceSection(existingConfig, "shield_light", body);
 }

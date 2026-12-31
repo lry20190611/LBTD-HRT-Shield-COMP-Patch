@@ -2,8 +2,8 @@
     title="LBTD&amp;HRT Shield COMP Patch"
     gameVersion="116"
     author="20190611"
-    description="Lets Light Blind - Tactical Dazzle use an equipped shield's shield_light attachment as the tactical-light origin, so LBTD's light, strobe, cone and flashbang-style blinding work on HRT shields. Requires Light Blind - Tactical Dazzle (dk2_lightblind.dll). Shield bindings are configured in the mod's settings.ini under the dk2ml folder. When both a weapon light and a shield light are available, the shield origin takes priority."
+    description="Lets Light Blind - Tactical Dazzle use an equipped shield's shield_light attachment as the tactical-light origin, so LBTD's light, strobe, cone and flashbang-style blinding work on shields. Requires Light Blind - Tactical Dazzle (dk2_lightblind.dll). Shields can be bound manually or discovered from equipment XML attachSlot=&quot;shield_light&quot;; per-shield origin offsets and shield-specific range/width/cone multipliers are editable in the in-game SHLD panel."
     tags="Native DLL code,Other"
-    changeNotes="1.1.0 - Adds an in-game SHLD panel (Esc menu) for per-shield light offsets saved in [shield_offsets], and automatic detection of shields whose equipment XML uses RenderObject3D attachSlot='shield_light'. 1.0.1 - Composite the shield helper with the character world transform and suppress the artificial weapon laser on guns without a stock laser."
+    changeNotes="1.2.0 - Adds shield-specific range/width/visible-cone multipliers (default range 1.5x, cone 2.0x) in [shield_light], editable in the SHLD panel; gun lights remain unchanged. 1.1.0 - In-game per-shield light offset panel and automatic detection of equipment XML shields using RenderObject3D attachSlot='shield_light'. 1.0.1 - Composite the shield helper with the character world transform and suppress artificial weapon lasers."
     languageMod=""
 />

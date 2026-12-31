@@ -103,6 +103,39 @@ struct ShieldUse {
 
 constexpr int kMaxLoggedHumans = 64;
 constexpr int kQuadVertices = 4;
+constexpr int kLbtdLightStyleSize = 60;
+constexpr int kLbtdStyleColorOffset = 0;
+constexpr int kLbtdStyleRedOffset = 4;
+constexpr int kLbtdStyleGreenOffset = 8;
+constexpr int kLbtdStyleBlueOffset = 12;
+constexpr int kLbtdStyleBrightnessOffset = 16;
+constexpr int kLbtdStyleRangeOffset = 20;
+constexpr int kLbtdStyleWidthOffset = 24;
+constexpr int kLbtdStyleFlickerOffset = 28;
+constexpr int kLbtdStyleGlowOffset = 32;
+constexpr int kLbtdStyleGlowSizeOffset = 36;
+constexpr int kLbtdStyleGlowAngleOffset = 40;
+constexpr int kLbtdStyleConeOffset = 44;
+constexpr int kLbtdStyleConeLengthOffset = 48;
+constexpr int kLbtdStyleConeStrengthOffset = 52;
+constexpr int kLbtdStyleOnOffset = 56;
+
+// This mirrors the internal LBTD LightStyle field order at the time this integration was written. The runtime checks
+// below reject the layout if a future LBTD build changes it, and only the shield-origin override remains active then.
+struct LbtdLightStyleMirror {
+    int color, red, green, blue;
+    float brightness, rangeM, widthDeg, flicker;
+    bool glow;
+    float glowSize, glowAngleDeg;
+    bool cone;
+    float coneLengthM, coneStrength;
+    bool on;
+};
+static_assert(sizeof(LbtdLightStyleMirror) == kLbtdLightStyleSize);
+static_assert(offsetof(LbtdLightStyleMirror, rangeM) == kLbtdStyleRangeOffset);
+static_assert(offsetof(LbtdLightStyleMirror, widthDeg) == kLbtdStyleWidthOffset);
+static_assert(offsetof(LbtdLightStyleMirror, coneLengthM) == kLbtdStyleConeLengthOffset);
+static_assert(offsetof(LbtdLightStyleMirror, on) == kLbtdStyleOnOffset);
 
 const DK2ML_API* g_api = nullptr;
 Config g_config;
@@ -132,6 +165,8 @@ int g_uiSelected = 0;
 bool g_uiCapturing = false;
 bool g_uiDirty = false;
 DWORD g_uiLastChange = 0;
+bool g_loggedInvalidLightStyle = false;
+bool g_loggedBeamStyle = false;
 
 namespace game {
 
@@ -357,33 +392,34 @@ void DiscoverShieldsFromXml()
     }
 }
 
-bool SaveShieldOffsets()
+bool SaveEditableSettings()
 {
     if (g_configFile.empty()) {
-        Log("shield offsets not saved: config path unavailable");
+        Log("settings not saved: config path unavailable");
         return false;
     }
     const std::filesystem::path path(g_configFile);
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        Log("shield offsets not saved: cannot read %ls", g_configFile.c_str());
+        Log("settings not saved: cannot read %ls", g_configFile.c_str());
         return false;
     }
     const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
-    const std::string updated = UpdateOffsetsSection(DecodeTextFile(raw), g_config);
+    std::string updated = UpdateOffsetsSection(DecodeTextFile(raw), g_config);
+    updated = UpdateShieldLightSection(updated, g_config);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) {
-        Log("shield offsets not saved: cannot write %ls", g_configFile.c_str());
+        Log("settings not saved: cannot write %ls", g_configFile.c_str());
         return false;
     }
     out.write(updated.data(), static_cast<std::streamsize>(updated.size()));
     out.close();
     if (!out) {
-        Log("shield offsets not saved: write failed for %ls", g_configFile.c_str());
+        Log("settings not saved: write failed for %ls", g_configFile.c_str());
         return false;
     }
-    DebugLog("saved shield light offsets for %zu binding(s)", g_config.bindings.size());
+    DebugLog("saved shield offsets for %zu binding(s) and shield beam multipliers", g_config.bindings.size());
     return true;
 }
 
@@ -431,6 +467,8 @@ void LoadConfig()
         g_configFile.empty() ? L"(memory)" : g_configFile.c_str(), static_cast<unsigned>(g_config.bindings.size()),
         g_config.enabled ? 1 : 0, g_config.forceGunLight ? 1 : 0, g_config.autoDetect ? 1 : 0,
         g_config.debugLog ? 1 : 0);
+    Log("shield light beam scale: range %.2fx, width %.2fx, cone length %.2fx", g_config.shieldLight.rangeScale,
+        g_config.shieldLight.widthScale, g_config.shieldLight.coneLengthScale);
     DiscoverShieldsFromXml();
     ApplyOffsets(g_config);
 }
@@ -627,7 +665,7 @@ void UiSaveNow()
         return;
     }
     g_uiDirty = false;
-    SaveShieldOffsets();
+    SaveEditableSettings();
 }
 
 bool UiDrawContent()
@@ -655,12 +693,27 @@ bool UiDrawContent()
     changed |= UiSlider("Right (+) / left (-) (cm)##lbt_side", &binding.offset.sideCm, kShieldSideMinCm,
                         kShieldSideMaxCm, "%.1f cm");
     game::imgui::TextDisabled("0, 0, 0 is the exact helper point; changes apply immediately.");
-    game::imgui::TextDisabled("Offsets are saved to [shield_offsets] after 0.5 s.");
+    game::imgui::TextDisabled("Changes save automatically after 0.5 s.");
     game::imgui::Spacing();
     if (UiButton("Reset this shield to 0, 0, 0")) {
         binding.offset = ShieldOffset{};
         changed = true;
     }
+    UiSeparator();
+    game::imgui::Text("Shield light beam (all shields)");
+    game::imgui::TextDisabled("Multipliers on LBTD's current light style; 1.0x keeps LBTD's gun-light value.");
+    changed |= UiSlider("Range multiplier##lbt_beam_range", &g_config.shieldLight.rangeScale, kShieldRangeScaleMin,
+                        kShieldRangeScaleMax, "%.2fx");
+    changed |= UiSlider("Beam width multiplier##lbt_beam_width", &g_config.shieldLight.widthScale,
+                        kShieldWidthScaleMin, kShieldWidthScaleMax, "%.2fx");
+    changed |= UiSlider("Cone length multiplier##lbt_beam_cone", &g_config.shieldLight.coneLengthScale,
+                        kShieldConeLengthScaleMin, kShieldConeLengthScaleMax, "%.2fx");
+    game::imgui::TextDisabled("Range and beam width also change LBTD's blind cone for shield lights.");
+    if (UiButton("Reset beam multipliers")) {
+        g_config.shieldLight = ShieldLightStyle{};
+        changed = true;
+    }
+    game::imgui::Spacing();
     if (UiButton("Close")) {
         g_uiOpen = false;
     }
@@ -880,15 +933,121 @@ bool FindShield(void* human, ShieldUse& out)
     return true;
 }
 
+template <typename T> T ReadPacked(const void* base, int offset)
+{
+    T value{};
+    std::memcpy(&value, static_cast<const uint8_t*>(base) + offset, sizeof(value));
+    return value;
+}
+
+template <typename T> void WritePacked(void* base, int offset, const T& value)
+{
+    std::memcpy(static_cast<uint8_t*>(base) + offset, &value, sizeof(value));
+}
+
+uint32_t FloatBits(float value)
+{
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+float FloatFromBits(uint32_t bits)
+{
+    float value = 0.0f;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
+}
+
+bool ValidLbtdLightStyle(const void* style)
+{
+    if (!style) {
+        return false;
+    }
+    const int color = ReadPacked<int>(style, kLbtdStyleColorOffset);
+    const int red = ReadPacked<int>(style, kLbtdStyleRedOffset);
+    const int green = ReadPacked<int>(style, kLbtdStyleGreenOffset);
+    const int blue = ReadPacked<int>(style, kLbtdStyleBlueOffset);
+    const float brightness = ReadPacked<float>(style, kLbtdStyleBrightnessOffset);
+    const float range = ReadPacked<float>(style, kLbtdStyleRangeOffset);
+    const float width = ReadPacked<float>(style, kLbtdStyleWidthOffset);
+    const float flicker = ReadPacked<float>(style, kLbtdStyleFlickerOffset);
+    const uint8_t glow = ReadPacked<uint8_t>(style, kLbtdStyleGlowOffset);
+    const float glowSize = ReadPacked<float>(style, kLbtdStyleGlowSizeOffset);
+    const float glowAngle = ReadPacked<float>(style, kLbtdStyleGlowAngleOffset);
+    const uint8_t cone = ReadPacked<uint8_t>(style, kLbtdStyleConeOffset);
+    const float coneLength = ReadPacked<float>(style, kLbtdStyleConeLengthOffset);
+    const float coneStrength = ReadPacked<float>(style, kLbtdStyleConeStrengthOffset);
+    const uint8_t on = ReadPacked<uint8_t>(style, kLbtdStyleOnOffset);
+    return color >= 0 && color <= 32 && red >= 0 && red <= 255 && green >= 0 && green <= 255 && blue >= 0 &&
+           blue <= 255 && brightness >= 0.05f && brightness <= 32.0f && range >= 0.5f && range <= 100.0f &&
+           width >= 1.0f && width <= 179.0f && flicker >= 0.0f && flicker <= 10.0f && glow <= 1 && glowSize >= 0.05f &&
+           glowSize <= 8.0f && glowAngle >= 1.0f && glowAngle <= 180.0f && cone <= 1 && coneLength >= 0.05f &&
+           coneLength <= 80.0f && coneStrength >= 0.01f && coneStrength <= 8.0f && on <= 1;
+}
+
+// LBTD's LightStyle is global and shared by every gun. For one shield Lights_Show call, scale only its range, width
+// and visible cone length, then restore the original values in LightsShowPost. The same style is passed on to LBTD's
+// blinding code, so range/width scaling also affects the tactical light's blind reach; the helper origin replacement
+// remains independent and working even when this layout check rejects a future LBTD build.
+bool ApplyShieldBeamStyle(DK2ML_Regs* regs, const void* style)
+{
+    const ShieldLightStyle& scaling = g_config.shieldLight;
+    const bool neutral = std::fabs(scaling.rangeScale - 1.0f) < 0.0001f &&
+                         std::fabs(scaling.widthScale - 1.0f) < 0.0001f &&
+                         std::fabs(scaling.coneLengthScale - 1.0f) < 0.0001f;
+    if (neutral || !style) {
+        return false;
+    }
+    if (!ValidLbtdLightStyle(style)) {
+        if (!g_loggedInvalidLightStyle) {
+            g_loggedInvalidLightStyle = true;
+            Log("warning: LBTD LightStyle layout was not recognized; shield light beam scaling is disabled, while the "
+                "shield origin override remains active");
+        }
+        return false;
+    }
+
+    const float oldRange = ReadPacked<float>(style, kLbtdStyleRangeOffset);
+    const float oldWidth = ReadPacked<float>(style, kLbtdStyleWidthOffset);
+    const float oldConeLength = ReadPacked<float>(style, kLbtdStyleConeLengthOffset);
+    const float newRange = std::clamp(oldRange * scaling.rangeScale, 2.0f, 50.0f);
+    const float newWidth = std::clamp(oldWidth * scaling.widthScale, 10.0f, 120.0f);
+    const float newConeLength = std::clamp(oldConeLength * scaling.coneLengthScale, 0.5f, 20.0f);
+    if (newRange == oldRange && newWidth == oldWidth && newConeLength == oldConeLength) {
+        return false;
+    }
+
+    auto* writableStyle = const_cast<uint8_t*>(static_cast<const uint8_t*>(style));
+    WritePacked(writableStyle, kLbtdStyleRangeOffset, newRange);
+    WritePacked(writableStyle, kLbtdStyleWidthOffset, newWidth);
+    WritePacked(writableStyle, kLbtdStyleConeLengthOffset, newConeLength);
+    regs->scratch[0] = reinterpret_cast<uint64_t>(writableStyle);
+    regs->scratch[1] = FloatBits(oldRange);
+    regs->scratch[2] = FloatBits(oldWidth);
+    regs->scratch[3] = FloatBits(oldConeLength);
+    if (g_config.debugLog && !g_loggedBeamStyle) {
+        g_loggedBeamStyle = true;
+        Log("debug: shield light beam: range %.1f m -> %.1f m, width %.0f deg -> %.0f deg, cone %.1f m -> %.1f m",
+            oldRange, newRange, oldWidth, newWidth, oldConeLength, newConeLength);
+    }
+    return true;
+}
+
 int LightsShowPre(DK2ML_Regs* regs, void*)
 {
+    regs->scratch[0] = 0;
+    regs->scratch[1] = 0;
+    regs->scratch[2] = 0;
+    regs->scratch[3] = 0;
     if (g_activation != Activation::Active || !g_lbtdHooked || !g_config.enabled) {
         return DK2ML_CALL_ORIGINAL;
     }
     void* human = reinterpret_cast<void*>(DK2ML_Arg(regs, 0));
+    const void* style = reinterpret_cast<const void*>(DK2ML_Arg(regs, 1));
     void* from = reinterpret_cast<void*>(DK2ML_Arg(regs, 2));
     void* forwardRef = reinterpret_cast<void*>(DK2ML_Arg(regs, 3));
-    if (!human || !from || !forwardRef) {
+    if (!human || !style || !from || !forwardRef) {
         return DK2ML_CALL_ORIGINAL;
     }
     if (g_config.debugLog && g_loggedLightsShowCalls.size() < kMaxLoggedHumans &&
@@ -909,6 +1068,7 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
     // per-shield correction. The local copy lives for the whole hooked call and reaches the sprites and Blind_AddLight.
     g_threadLightFrom = origin;
     DK2ML_SetArg(regs, 2, reinterpret_cast<uint64_t>(&g_threadLightFrom));
+    ApplyShieldBeamStyle(regs, style);
     bool logFirstUse = false;
     const auto found = g_lastShownBinding.find(human);
     if (found == g_lastShownBinding.end()) {
@@ -927,6 +1087,20 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
             use.binding->offset.heightCm, use.binding->offset.backCm, use.binding->offset.sideCm);
     }
     return DK2ML_CALL_ORIGINAL;
+}
+
+void LightsShowPost(DK2ML_Regs* regs, void*)
+{
+    void* style = reinterpret_cast<void*>(regs->scratch[0]);
+    if (style) {
+        WritePacked(style, kLbtdStyleRangeOffset, FloatFromBits(static_cast<uint32_t>(regs->scratch[1])));
+        WritePacked(style, kLbtdStyleWidthOffset, FloatFromBits(static_cast<uint32_t>(regs->scratch[2])));
+        WritePacked(style, kLbtdStyleConeLengthOffset, FloatFromBits(static_cast<uint32_t>(regs->scratch[3])));
+    }
+    regs->scratch[0] = 0;
+    regs->scratch[1] = 0;
+    regs->scratch[2] = 0;
+    regs->scratch[3] = 0;
 }
 
 int HumanUpdatePre(DK2ML_Regs* regs, void*)
@@ -1029,7 +1203,7 @@ void Activate()
             "implementation - patch inactive");
         return;
     }
-    if (g_api->CreateSafeHook(lightsShow.address, LightsShowPre, nullptr, nullptr) != DK2ML_OK) {
+    if (g_api->CreateSafeHook(lightsShow.address, LightsShowPre, LightsShowPost, nullptr) != DK2ML_OK) {
         Log("could not create the LBTD Lights_Show hook; patch inactive");
         return;
     }

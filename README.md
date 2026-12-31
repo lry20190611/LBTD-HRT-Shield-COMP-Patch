@@ -2,7 +2,7 @@
 
 Door Kickers 2 的 dk2ml 原生插件，把 **Light Blind - Tactical Dazzle（LBTD）** 的战术灯、爆闪、光锥、护眼致盲与闪光弹式眩晕接到盾牌上。
 
-它不改写 LBTD，也不复制一整套灯光/致盲实现：补丁只把 LBTD 自己 `Lights_Show` 使用的发光位置改到盾牌的 `shield_light` 挂点，其余仍由 LBTD 计算。1.1.0 起还会自动识别装备 XML 中使用 `attachSlot="shield_light"` 的盾牌，并提供一个游戏内位置调整面板。
+它不改写 LBTD，也不复制一整套灯光/致盲实现：补丁只把 LBTD 自己 `Lights_Show` 使用的发光位置改到盾牌的 `shield_light` 挂点，其余仍由 LBTD 计算。1.1.0 起会自动识别装备 XML 中使用 `attachSlot="shield_light"` 的盾牌，并提供游戏内位置调整面板；1.2.0 起可为盾牌灯单独放大照明范围、光束宽度和可见光锥。
 
 ## 前置条件
 
@@ -29,7 +29,7 @@ Human_Client::GetHelperNodeForEqp(SupportGearX, "shield_light")
 
 返回的盾牌挂点世界坐标。helper 节点的 `matGlobal` 是角色模型空间中的矩阵，补丁按游戏自己的枪口查询方式，用角色的 `m_origin / m_left / m_up / m_forward / m_scale` 再合成一次世界坐标。然后在挂点坐标上叠加按盾牌分别设置的三轴修正（默认 `0,0,0`）。
 
-发光方向仍是 LBTD 当帧计算出的瞄准方向，因此颜色、亮度、光锥、闪烁/爆闪、交战自动开灯、开关音效、护眼判定、距离衰减、多灯叠加、喊叫、投降和眩晕全部沿用 LBTD 本体及你在 LBTD 设置面板里的参数。
+发光方向仍是 LBTD 当帧计算出的瞄准方向，因此颜色、亮度、光锥、闪烁/爆闪、交战自动开灯、开关音效、护眼判定、距离衰减、多灯叠加、喊叫、投降和眩晕全部沿用 LBTD 本体及你在 LBTD 设置面板里的参数。1.2.0 起，盾牌灯还会在每次调用时临时乘以独立的范围/光束倍率，再在调用返回时恢复 LBTD 的原样式；枪灯不受影响。
 
 ### 坐标基准与 LBTD 的枪灯偏移
 
@@ -42,6 +42,20 @@ LBTD 的枪灯并不是直接放在枪模型的 0,0,0 点上。它的全局枪�
 - **Right / left**：沿灯光方向的水平右向量，单位 cm，向右为正。
 
 这些轴与 LBTD 的枪灯位置设置一致；补丁只替换「基准点」，不重写 LBTD 的灯光风格与致盲逻辑。
+
+### 盾牌灯光范围
+
+LBTD 的 `LightStyle` 有几个与“灯光射出范围”有关的参数：
+
+- `rangeM`：照明射程，同时参与 LBTD 的致盲距离判定。
+- `widthDeg`：光束/眩光锥宽度。
+- `coneLengthM`：可见光锥的长度，仍会被墙体命中距离截断。
+
+补丁提供一组**所有盾牌共用**的倍率，默认 `range 1.5x / width 1.0x / cone 2.0x`，即盾灯比 LBTD 的当前枪灯设置照得更远、可见光锥更长。倍率是乘在 LBTD 当前全局灯光样式上的，所以修改 LBTD 的颜色、亮度、基础范围、闪烁或致盲参数仍会作用于盾牌。最终值限制为：射程 `2..50 m`、光束宽度 `10..120 deg`、光锥长度 `0.5..20 m`。
+
+每次 `Lights_Show` 只对当前这一名盾手的调用临时修改这三个字段，返回后立刻恢复 LBTD 原值，因此不会改变其他持枪士兵的枪灯。`range` 和 `width` 的倍率也会改变盾牌灯的致盲距离/致盲锥，因为 LBTD 的 `Blind_AddLight` 使用同一个样式；`cone length` 只影响可见光锥。所有倍率设为 `1.0x` 即完全沿用 LBTD。
+
+这套功能通过 `LightStyle` 的字段布局读写参数；补丁启动时会检查布局特征。若未来 LBTD 重排了这些字段，日志会写出 `LBTD LightStyle layout was not recognized`，此时只停用范围倍率，盾灯原点替换仍然有效。
 
 ### 盾手拿着没有原生灯的手枪时
 
@@ -114,6 +128,11 @@ HRT Shield HS Lvl IIIA=0.00,0.00,0.00
 HRT Shield Rifle Lvl III++=0.00,0.00,0.00
 FBI Shield HS Lvl IIIA=0.00,0.00,0.00
 
+[shield_light]
+range_scale=1.50
+width_scale=1.00
+cone_length_scale=2.00
+
 ```
 
 ### 绑定盾牌
@@ -149,6 +168,22 @@ My New Shield=1.50,-2.00,3.50
 - 范围：上下 `-20..20` cm，后/前 `-20..50` cm，右/左 `-20..20` cm。
 - 没有写偏移条目的已绑定盾牌使用 `0,0,0`。
 
+### 盾牌灯光范围倍率
+
+`[shield_light]` 是全局盾牌灯样式，乘在 LBTD 当帧的灯光参数上：
+
+```ini
+[shield_light]
+range_scale=1.50
+width_scale=1.00
+cone_length_scale=2.00
+```
+
+- `1.00` 表示完全使用 LBTD 当前设置；`1.50` 即放大到 1.5 倍。
+- 可在游戏内 SHLD 面板调整，范围分别是 `0.5..3.0x`、`0.5..2.0x`、`0.5..3.0x`。
+- 这是所有盾牌共用的设置；位置偏移仍按盾牌分别保存。
+- 默认值使盾灯比 LBTD 的枪灯照得更远（1.5 倍射程）、可见光锥更长（2 倍长度），宽度不变。
+
 ### 其他选项
 
 | 选项 | 默认 | 说明 |
@@ -163,13 +198,14 @@ My New Shield=1.50,-2.00,3.50
 任务进行中按 `Esc`，点击 Esc 菜单里的 **SHLD** 按钮，打开 `Shield Light Positions` 面板：
 
 1. 在 `Shield` 下拉框中选择要调整的盾牌（列表包含手动绑定和自动识别的盾牌）。
-2. 拖动三个滑块实时调整该盾牌的灯光原点。灯光由 LBTD 每帧重新计算，调整立即生效。
-3. 面板下方的 `Reset this shield to 0, 0, 0` 恢复为精确 helper 点。
-4. 点击 `Close` 或关闭窗口。修改会在停止拖动约 0.5 秒后自动保存到用户配置的 `[shield_offsets]`，关闭窗口时立即保存。`[shield_offsets]` 以外的段落、手动绑定和注释不会被重写。
+2. 拖动三个位置滑块实时调整该盾牌的灯光原点。灯光由 LBTD 每帧重新计算，调整立即生效。
+3. 同一面板下方还有 `Range / Beam width / Cone length multiplier` 三个滑块，对所有盾牌生效；默认 `1.5x / 1.0x / 2.0x`。
+4. `Reset this shield to 0, 0, 0` 恢复该盾牌的位置；`Reset beam multipliers` 恢复默认倍率。
+5. 点击 `Close` 或关闭窗口。修改会在停止拖动约 0.5 秒后自动保存到用户配置的 `[shield_offsets]` 和 `[shield_light]`，关闭窗口时立即保存。这两个段落以外的内容、手动绑定和注释不会被重写。
 
 面板只在任务运行中可用，并会根据 ImGui 是否需要鼠标/键盘来决定是否捕获游戏输入，避免调整时误点击地图。
 
-调整满意后，要把这些值作为其他玩家看到的默认值，还需把 `[shield_offsets]` 中对应条目同步到本模组的 `defaults/settings.ini`（以及打包/发布时的副本）。游戏不会把本地调整写回模组的默认文件。
+调整满意后，要把这些值作为其他玩家看到的默认值，还需把 `[shield_offsets]` 和 `[shield_light]` 中对应内容同步到本模组的 `defaults/settings.ini`（以及打包/发布时的副本）。游戏不会把本地调整写回模组的默认文件。
 
 ## 武器灯与盾牌灯同时存在时
 
@@ -191,9 +227,12 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 
 ```text
 [LBTD_HRT_Shield_COMP_Patch.dll] config: ...\LBTD_HRT_Shield_COMP_Patch\settings.ini (3 manual shield binding(s), enabled=1, force_gun_light=1, auto_detect=1, debug_log=0)
+[LBTD_HRT_Shield_COMP_Patch.dll] shield light beam scale: range 1.50x, width 1.00x, cone length 2.00x
 [LBTD_HRT_Shield_COMP_Patch.dll] auto-detect: N equipment XML file(s) read, M shield template(s), K with attachSlot 'shield_light'; U unique shield(s), added A binding(s), total T
 [LBTD_HRT_Shield_COMP_Patch.dll] ready: LBTD Lights_Show RVA 0x19040 via phase constant xref + pdata; 3 shield binding(s); force_gun_light=1; shield origin has priority over the firearm light
 [LBTD_HRT_Shield_COMP_Patch.dll] gun-light assist: human 124 uses shield 'HRT Shield HS Lvl IIIA'; firearm '1911 HRT' is treated as light-capable for this update
+[LBTD_HRT_Shield_COMP_Patch.dll] debug: LBTD Lights_Show reached for human 124
+[LBTD_HRT_Shield_COMP_Patch.dll] debug: shield light beam: range 10.0 m -> 15.0 m, width 50 deg -> 50 deg, cone 1.5 m -> 3.0 m
 [LBTD_HRT_Shield_COMP_Patch.dll] shield light active: human 124, shield 'HRT Shield HS Lvl IIIA', helper 'shield_light', origin (6.23, 1.44, 2.12), offset (up 0.00, back 0.00, right 0.00) cm
 ```
 
@@ -208,12 +247,15 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 5. 用 `debug_log=1` 还可看到 `LBTD Lights_Show reached for human ...`，用于确认 LBTD 的灯光调用确实到达了补丁；
 6. 检查 LBTD 对当前武器是否明确关闭了灯光。
 
-仓库自带三组离线测试：`tools\locate_test.cpp` 在已安装 LBTD 和两套源码构建上定位 `Lights_Show`；`tools\config_test.cpp` 验证配置解析、偏移钳制、自动识别后偏移应用和保存格式；`tools\discovery_test.cpp` 验证盾牌 XML 解析和 `attachSlot="shield_light"` 识别。dk2ml 的 `symtest` 对最终 DLL 的 manifest、PDB 字段解析、ImGui 绑定和初始化 dry-run 通过。**1.1.0 的自动扫描和游戏内面板尚未在真实关卡中实测**，首次启用后请按上面的日志与画面确认。
+仓库自带三组离线测试：`tools\locate_test.cpp` 在已安装 LBTD 和两套源码构建上定位 `Lights_Show`；`tools\config_test.cpp` 验证配置解析、位置/光束倍率钳制、自动识别后偏移应用和保存格式；`tools\discovery_test.cpp` 验证盾牌 XML 解析和 `attachSlot="shield_light"` 识别。dk2ml 的 `symtest` 对最终 DLL 的 manifest、PDB 字段解析、ImGui 绑定和初始化 dry-run 通过。**1.2.0 的范围倍率与游戏内面板尚未在真实关卡中实测**，首次启用后请按上面的日志与画面确认。
 
 ## 已知限制
 
 - 同一名盾手不能同时发射独立的枪灯和盾牌灯，目前盾牌优先。
 - 盾灯光源仍是一盏 LBTD 灯，因此它不改变 LBTD 的 TTL、眩光判定、距离衰减或声音规则。
+- `[shield_light]` 的射程、宽度和光锥倍率作用于所有盾牌，不是按盾牌单独保存；盾牌位置偏移才是逐盾牌设置。
+- 范围倍率依赖 LBTD 内部的 `LightStyle` 字段布局。补丁会校验布局特征；无法识别时只停用范围倍率并输出警告，不影响位置替换和致盲逻辑本身。
+- 增大射程/宽度会同时增大盾灯的致盲距离/致盲锥，因为 LBTD 使用同一份 `LightStyle` 参数。
 - 自动识别只支持 `attachSlot="shield_light"`；使用其他 attachSlot 名时需要手动写入 `[shields]`，且模型骨架必须存在该 helper。
 - 自动识别在启动时完成，任务中不会热加载新 XML。
 - 如果盾手没有持枪或当前物品不是枪械，LBTD 不会生成枪灯，本补丁也不会为这种状态另建一盏灯。
@@ -221,7 +263,7 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 
 ## 构建与文件
 
-- `src/Plugin.cpp`：LBTD hook、盾牌查找、世界坐标与偏移、游戏内面板。
+- `src/Plugin.cpp`：LBTD hook、盾牌查找、世界坐标与偏移、范围倍率、游戏内面板。
 - `src/LBTDLocator.cpp`：不写死地址的 LBTD `Lights_Show` 定位器。
 - `src/ShieldXml.cpp`：装备 XML 扫描与 `shield_light` 盾牌识别。
 - `src/Config.cpp`：配置解析、偏移表与保存。

@@ -29,6 +29,10 @@ int main()
         defaults.debugLog) {
         return Fail("default values");
     }
+    if (!Near(defaults.shieldLight.rangeScale, 1.5f) || !Near(defaults.shieldLight.widthScale, 1.0f) ||
+        !Near(defaults.shieldLight.coneLengthScale, 2.0f)) {
+        return Fail("default shield beam scales");
+    }
     for (const ShieldBinding& binding : defaults.bindings) {
         if (binding.helper != "shield_light" || !Near(binding.offset.heightCm, 0.0f) ||
             !Near(binding.offset.backCm, 0.0f) || !Near(binding.offset.sideCm, 0.0f)) {
@@ -51,6 +55,11 @@ C Shield=custom_helper
 [shield_offsets]
 B Shield=1.5,-2,3
 C Shield=99,99,99
+
+[shield_light]
+range_scale=2.25
+width_scale=0.75
+cone_length_scale=9
 )INI";
     Config config;
     ParseConfigText(custom, config);
@@ -70,6 +79,10 @@ C Shield=99,99,99
     if (!c || c->helper != "custom_helper" || !Near(c->offset.heightCm, kShieldHeightMaxCm) ||
         !Near(c->offset.backCm, kShieldBackMaxCm) || !Near(c->offset.sideCm, kShieldSideMaxCm)) {
         return Fail("C helper/offset clamp");
+    }
+    if (!Near(config.shieldLight.rangeScale, 2.25f) || !Near(config.shieldLight.widthScale, 0.75f) ||
+        !Near(config.shieldLight.coneLengthScale, kShieldConeLengthScaleMax)) {
+        return Fail("shield beam scale parsing");
     }
 
     // Offsets can belong to a shield that XML discovery will add later.
@@ -91,6 +104,11 @@ auto_detect=1
 [shield_offsets]
 Late Shield=99,99,99
 
+[shield_light]
+range_scale=9
+width_scale=9
+cone_length_scale=9
+
 [extra]
 keep=1
 )INI";
@@ -103,7 +121,9 @@ keep=1
     }
     if (!savedBinding) return Fail("save binding");
     savedBinding->offset = {1.25f, -3.5f, 7.75f};
-    const std::string updated = UpdateOffsetsSection(existing, saved);
+    saved.shieldLight = {2.0f, 1.25f, 2.5f};
+    std::string updated = UpdateOffsetsSection(existing, saved);
+    updated = UpdateShieldLightSection(updated, saved);
     if (updated.find("; keep this comment") == std::string::npos || updated.find("[extra]") == std::string::npos ||
         updated.find("keep=1") == std::string::npos) {
         return Fail("preserve existing sections/comments");
@@ -117,8 +137,15 @@ keep=1
         !Near(roundTrip->offset.sideCm, 7.75f)) {
         return Fail("offsets round trip");
     }
+    if (!Near(reparsed.shieldLight.rangeScale, 2.0f) || !Near(reparsed.shieldLight.widthScale, 1.25f) ||
+        !Near(reparsed.shieldLight.coneLengthScale, 2.5f)) {
+        return Fail("shield beam scale round trip");
+    }
     if (updated.find("Late Shield=99,99,99") != std::string::npos) {
         return Fail("old offsets section not removed");
+    }
+    if (updated.find("range_scale=9") != std::string::npos) {
+        return Fail("old shield light section not removed");
     }
 
     std::puts("config self-test: ok");
