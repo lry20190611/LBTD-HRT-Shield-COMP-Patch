@@ -48,6 +48,10 @@ struct Vec3 {
     float x, y, z;
 };
 
+struct Matrix3 {
+    Vec3 m[3];
+};
+
 struct GameFields {
     // Human_Client / equipment layout.
     int32_t inventoryOffset = -1;
@@ -93,6 +97,7 @@ struct GameFields {
     bool lookupReady = false;
     bool forceReady = false;
     bool laserSuppressReady = false;
+    bool extraBeamsReady = false;
 };
 
 struct ShieldUse {
@@ -150,7 +155,7 @@ enum class Activation {
 Activation g_activation = Activation::Idle;
 void* g_lbtdLightsShow = nullptr;
 bool g_lbtdHooked = false;
-bool g_forceHookReady = false;
+bool g_updateHookReady = false;
 std::unordered_map<void*, const ShieldBinding*> g_lastShownBinding;
 std::unordered_set<void*> g_loggedGunAssist;
 std::unordered_set<std::string> g_loggedMissingHelpers;
@@ -158,6 +163,30 @@ std::unordered_set<void*> g_loggedOriginFailures;
 std::unordered_set<void*> g_loggedLightsShowCalls;
 
 thread_local Vec3 g_threadLightFrom;
+thread_local void* g_tlsUpdateHuman = nullptr;
+thread_local bool g_tlsSawShieldLight = false;
+
+constexpr int kExtraBeamsMax = kShieldBeamCountMax - 1;
+
+struct ExtraSprite {
+    uint32_t id = 0;
+    void* entity = nullptr;
+};
+
+struct ExtraBeamSprites {
+    ExtraSprite glow;
+    ExtraSprite cone;
+};
+
+struct ExtraBeamSet {
+    ExtraBeamSprites beams[kExtraBeamsMax];
+};
+
+std::unordered_map<void*, ExtraBeamSet> g_extraBeamSets;
+bool g_extraGlowTemplateFailed = false;
+bool g_extraConeTemplateFailed = false;
+bool g_loggedExtraTemplateFailure = false;
+bool g_extraDestructorHookReady = false;
 
 bool g_uiReady = false;
 bool g_uiOpen = false;
@@ -205,6 +234,28 @@ dk2ml::Field<uint32_t> Vertex3DColor{"Render::Vertex3D", "color", dk2ml::Optiona
 dk2ml::Field<bool> LightClientDataChanged{"Light_Client", "m_dataChanged", dk2ml::Optional};
 dk2ml::Field<bool> LightClientDisabled{"Light_Client", "m_isLightDisabled", dk2ml::Optional};
 
+dk2ml::Fn<void*(void*, const char*, const void*, bool)> GameClientCreateRuntimeEntity{
+    "GameClient::CreateRuntimeEntity", dk2ml::Optional};
+dk2ml::Fn<void(void*)> LightClientInit{"Light_Client::Init", dk2ml::Optional};
+dk2ml::Fn<void(void*, const Vec3*, const Matrix3*, float)> EntityCommonSetTransform{
+    "?SetTransform@Entity_Common@@QEAAXAEBVVector3@@AEBVMatrix3@@M@Z", dk2ml::Optional};
+dk2ml::Global<void*> GameClient{"g_pGameClient", dk2ml::Optional};
+dk2ml::Global<Vec3> BillboardCameraOrigin{"?s_billboardCameraOrigin@RenderObject2D@@2VVector3@@A", dk2ml::Optional};
+dk2ml::Field<uint8_t> GameCommonEntityPool{"GameCommon", "m_entityPool", dk2ml::Optional};
+dk2ml::Field<int32_t> GameCommonGameTime{"GameCommon", "m_gameTime", dk2ml::Optional};
+dk2ml::Field<void*> EntityClientRenderObject2D{"Entity_Client", "m_pRenderObject2D", dk2ml::Optional};
+dk2ml::Field<uint8_t> RenderObject2DSize{"RenderObject2D", "size", dk2ml::Optional};
+dk2ml::Field<float> Vector2X{"Vector2", "x", dk2ml::Optional};
+dk2ml::Field<float> Vector2Y{"Vector2", "y", dk2ml::Optional};
+dk2ml::Field<bool> RenderObject2DNeedsUpdate{"RenderObject2D", "bNeedsUpdate", dk2ml::Optional};
+dk2ml::Field<uint32_t> EntityFlags{"Entity_Common", "m_flags", dk2ml::Optional};
+dk2ml::Enum EntityDeleteMe{"Entity_Common::eEntityFlags", "EF_DELETE_ME", dk2ml::Optional};
+dk2ml::Field<uint8_t> LightClientLight{"Light_Client", "m_light", dk2ml::Optional};
+dk2ml::Field<uint8_t> LightClientLightCurrent{"Light_Client", "m_lightCurrent", dk2ml::Optional};
+dk2ml::Field<int32_t> LightParamsLimitType{"sLightParams", "limitType", dk2ml::Optional};
+dk2ml::Enum LightLimitNone{"eLightLimitType", "LIGHT_LIMIT_NONE", dk2ml::Optional};
+dk2ml::Fn<void*(void*, unsigned)> HumanClientDeletingDestructor{"??_EHuman_Client@@UEAAPEAXI@Z", dk2ml::Optional};
+
 dk2ml::Field<uint8_t> SkeletonNodeMatGlobal{"KHM::sSkeletonNode", "matGlobal", dk2ml::Optional};
 dk2ml::Field<uint8_t> Matrix3x4Rows{"Matrix3x4", "m", dk2ml::Optional};
 dk2ml::Field<float> Vector4W{"Vector4", "w", dk2ml::Optional};
@@ -243,6 +294,7 @@ dk2ml::Field<uint8_t> ImGuiContextIO{"ImGuiContext", "IO", dk2ml::Optional};
 dk2ml::Field<bool> ImGuiIOWantCaptureMouse{"ImGuiIO", "WantCaptureMouse", dk2ml::Optional};
 dk2ml::Field<bool> ImGuiIOWantCaptureKeyboard{"ImGuiIO", "WantCaptureKeyboard", dk2ml::Optional};
 dk2ml::Enum DataTypeFloat{"ImGuiDataType_", "ImGuiDataType_Float", dk2ml::Optional};
+dk2ml::Enum DataTypeS32{"ImGuiDataType_", "ImGuiDataType_S32", dk2ml::Optional};
 dk2ml::Enum WindowFlagsNoCollapse{"ImGuiWindowFlags_", "ImGuiWindowFlags_NoCollapse", dk2ml::Optional};
 dk2ml::Enum WindowFlagsAlwaysAutoResize{"ImGuiWindowFlags_", "ImGuiWindowFlags_AlwaysAutoResize",
                                         dk2ml::Optional};
@@ -408,6 +460,7 @@ bool SaveEditableSettings()
     in.close();
     std::string updated = UpdateOffsetsSection(DecodeTextFile(raw), g_config);
     updated = UpdateShieldLightSection(updated, g_config);
+    updated = UpdateShieldBeamsSection(updated, g_config);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) {
         Log("settings not saved: cannot write %ls", g_configFile.c_str());
@@ -471,6 +524,7 @@ void LoadConfig()
         g_config.shieldLight.widthScale, g_config.shieldLight.coneLengthScale);
     DiscoverShieldsFromXml();
     ApplyOffsets(g_config);
+    ApplyBeamSettings(g_config);
 }
 
 bool ResolveGameBindings()
@@ -561,6 +615,17 @@ bool ResolveGameBindings()
             g_fields.vertexSize > 0 && g_fields.vertexColorOffset >= 0 && g_fields.lightDisabledOffset >= 0 &&
             g_fields.lightDataChangedOffset >= 0;
     }
+    g_fields.extraBeamsReady =
+        g_fields.laserSuppressReady && game::HumanClientUpdate.Resolved() &&
+        game::GameClientCreateRuntimeEntity.Resolved() && game::LightClientInit.Resolved() &&
+        game::EntityCommonSetTransform.Resolved() && game::GameClient.Resolved() &&
+        game::BillboardCameraOrigin.Resolved() && game::GameCommonEntityPool.Resolved() &&
+        game::GameCommonGameTime.Resolved() && game::EntityClientRenderObject2D.Resolved() &&
+        game::RenderObject2DSize.Resolved() && game::Vector2X.Resolved() && game::Vector2Y.Resolved() &&
+        game::RenderObject2DNeedsUpdate.Resolved() && game::EntityFlags.Resolved() &&
+        game::EntityDeleteMe.Resolved() && game::LightClientLight.Resolved() &&
+        game::LightClientLightCurrent.Resolved() && game::LightParamsLimitType.Resolved() &&
+        game::LightLimitNone.Resolved() && game::HumanClientDeletingDestructor.Resolved() && game::EntityId.Resolved();
     return true;
 }
 
@@ -584,7 +649,7 @@ bool UiBindingsAvailable()
            imgui::Text.Resolved() && imgui::TextDisabled.Resolved() && imgui::Spacing.Resolved() &&
            imgui::Combo.Resolved() && imgui::GImGui.Resolved() && imgui::ImGuiContextIO.Resolved() &&
            imgui::ImGuiIOWantCaptureMouse.Resolved() && imgui::ImGuiIOWantCaptureKeyboard.Resolved() &&
-           imgui::DataTypeFloat.Resolved() && imgui::WindowFlagsNoCollapse.Resolved() &&
+           imgui::DataTypeFloat.Resolved() && imgui::DataTypeS32.Resolved() && imgui::WindowFlagsNoCollapse.Resolved() &&
            imgui::WindowFlagsAlwaysAutoResize.Resolved();
 }
 
@@ -643,6 +708,16 @@ bool UiSlider(const char* label, float* value, float minValue, float maxValue, c
     return changed;
 }
 
+bool UiIntSlider(const char* label, int* value, int minValue, int maxValue, const char* format)
+{
+    int min = minValue;
+    int max = maxValue;
+    const bool changed =
+        game::imgui::SliderScalar(label, static_cast<int>(game::imgui::DataTypeS32.Get()), value, &min, &max, format, 0);
+    *value = std::clamp(*value, minValue, maxValue);
+    return changed;
+}
+
 bool BindingItemGetter(void* data, int index, const char** text)
 {
     const auto* bindings = static_cast<const std::vector<ShieldBinding>*>(data);
@@ -697,6 +772,22 @@ bool UiDrawContent()
     game::imgui::Spacing();
     if (UiButton("Reset this shield to 0, 0, 0")) {
         binding.offset = ShieldOffset{};
+        changed = true;
+    }
+    UiSeparator();
+    game::imgui::Text("Extra light columns (this shield)");
+    game::imgui::TextDisabled("Count includes the main LBTD beam; the row is centered on the tuned shield point.");
+    changed |= UiIntSlider("Beam count##lbt_extra_count", &binding.beamCount, kShieldBeamCountMin, kShieldBeamCountMax,
+                           "%d");
+    changed |= UiSlider("Beam spacing (cm)##lbt_extra_spacing", &binding.beamSpacingCm, kShieldBeamSpacingMinCm,
+                        kShieldBeamSpacingMaxCm, "%.1f cm");
+    game::imgui::TextDisabled("Spacing runs along the light's horizontal right axis. Extra columns are visual-only.");
+    if (!g_fields.extraBeamsReady) {
+        game::imgui::TextDisabled("Extra columns are unavailable on this game build (missing symbols).");
+    }
+    if (UiButton("Reset extra columns")) {
+        binding.beamCount = kShieldBeamCountMin;
+        binding.beamSpacingCm = kDefaultShieldBeamSpacingCm;
         changed = true;
     }
     UiSeparator();
@@ -860,22 +951,27 @@ bool ReadShieldOrigin(void* human, const void* node, Vec3& origin)
 
 // Applies the per-shield correction in the same axes as LBTD's gun light position: up/down in world Y, back along
 // the light's aim direction, and right/left horizontally across it. Zero leaves the exact shield_light helper point.
+Vec3 HorizontalRight(const Vec3& forward, const Vec3& left)
+{
+    const float level = std::sqrt(forward.x * forward.x + forward.z * forward.z);
+    if (level <= 1e-4f) {
+        return {0.0f, 0.0f, 0.0f};
+    }
+    Vec3 right{forward.z / level, 0.0f, -forward.x / level};
+    if (right.x * left.x + right.z * left.z > 0.0f) {
+        right.x = -right.x;
+        right.z = -right.z;
+    }
+    return right;
+}
+
 void ApplyShieldOffset(void* human, const Vec3& forward, const ShieldOffset& offset, Vec3& origin)
 {
     if (offset.heightCm == 0.0f && offset.backCm == 0.0f && offset.sideCm == 0.0f) {
         return;
     }
     constexpr float kCm = 0.01f;
-    Vec3 right{0.0f, 0.0f, 0.0f};
-    const float level = std::sqrt(forward.x * forward.x + forward.z * forward.z);
-    if (level > 1e-4f) {
-        right = {forward.z / level, 0.0f, -forward.x / level};
-        const Vec3& left = dk2ml::At<Vec3>(human, g_fields.entityLeftOffset);
-        if (right.x * left.x + right.z * left.z > 0.0f) {
-            right.x = -right.x;
-            right.z = -right.z;
-        }
-    }
+    const Vec3 right = HorizontalRight(forward, dk2ml::At<Vec3>(human, g_fields.entityLeftOffset));
     const float back = offset.backCm * kCm;
     const float side = offset.sideCm * kCm;
     origin.x += right.x * side - forward.x * back;
@@ -1036,6 +1132,400 @@ bool ApplyShieldBeamStyle(DK2ML_Regs* regs, const void* style)
     return true;
 }
 
+constexpr float kExtraPi = 3.14159265f;
+constexpr float kExtraTiltDeg = 8.0f;
+constexpr float kExtraGlowSizeM = 0.3f;
+constexpr float kExtraGlowFadeDeg = 20.0f;
+constexpr float kExtraConeAlpha = 128.0f;
+constexpr float kExtraMinConeM = 0.1f;
+constexpr float kExtraConeOverscan = 1.3f;
+constexpr float kExtraFlickerAmount = 0.05f;
+constexpr double kExtraFlickerHz = 3.0;
+constexpr uint32_t kEntityPoolSize = 12000;
+constexpr int kExtraGlowPart = 0;
+constexpr int kExtraConePart = 1;
+constexpr const char* kExtraTemplateNames[2] = {"dk2ml_vlasers_glow", "dk2ml_vlasers_cone"};
+
+struct LightRgbPreset {
+    int red, green, blue;
+};
+constexpr LightRgbPreset kLightRgbPresets[11] = {
+    {255, 0, 0},   {0, 255, 0},   {0, 64, 255},   {0, 255, 255},  {255, 0, 255}, {255, 255, 0},
+    {255, 128, 0}, {160, 32, 255}, {255, 255, 255}, {255, 105, 180}, {0, 0, 0},
+};
+
+Vec3 NormalizedVec(const Vec3& value)
+{
+    const float lengthSq = value.x * value.x + value.y * value.y + value.z * value.z;
+    if (lengthSq < 1e-12f) {
+        return {0.0f, 0.0f, 0.0f};
+    }
+    const float inverse = 1.0f / std::sqrt(lengthSq);
+    return {value.x * inverse, value.y * inverse, value.z * inverse};
+}
+
+Vec3 CrossVec(const Vec3& a, const Vec3& b)
+{
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+}
+
+bool IsZeroVec(const Vec3& value)
+{
+    return value.x == 0.0f && value.y == 0.0f && value.z == 0.0f;
+}
+
+Matrix3 FromAxes(const Vec3& left, const Vec3& up, const Vec3& forward)
+{
+    Matrix3 result{};
+    result.m[0] = {left.x, up.x, forward.x};
+    result.m[1] = {left.y, up.y, forward.y};
+    result.m[2] = {left.z, up.z, forward.z};
+    return result;
+}
+
+Vec3 TiltedDirection(const Vec3& forward)
+{
+    const float level = std::sqrt(forward.x * forward.x + forward.z * forward.z);
+    if (level < 1e-4f) {
+        return forward;
+    }
+    const float pitch = std::atan2(forward.y, level) - kExtraTiltDeg * kExtraPi / 180.0f;
+    const float across = std::cos(pitch) / level;
+    return {forward.x * across, std::sin(pitch), forward.z * across};
+}
+
+Matrix3 FacingRotation(const Vec3& forward)
+{
+    const Vec3 f = NormalizedVec(forward);
+    Vec3 left = NormalizedVec(CrossVec({0.0f, 1.0f, 0.0f}, f));
+    if (IsZeroVec(left)) {
+        left = {1.0f, 0.0f, 0.0f};
+    }
+    return FromAxes(left, CrossVec(f, left), f);
+}
+
+Matrix3 AlongRotation(const Vec3& direction)
+{
+    const Vec3 left = NormalizedVec(direction);
+    Vec3 forward = NormalizedVec(CrossVec(left, {0.0f, 1.0f, 0.0f}));
+    if (IsZeroVec(forward)) {
+        forward = {0.0f, 0.0f, 1.0f};
+    }
+    return FromAxes(left, CrossVec(forward, left), forward);
+}
+
+float WobbleValue(double t, double phase)
+{
+    constexpr double kTau = 2.0 * 3.14159265358979;
+    const double sum = std::sin(kTau * (t + phase)) + 0.5 * std::sin(kTau * (2.3 * t + 2.17 * phase + 0.31)) +
+                       0.25 * std::sin(kTau * (4.1 * t + 3.41 * phase + 0.73));
+    return static_cast<float>(sum / 1.75);
+}
+
+double HumanPhase(void* human, double offset)
+{
+    const double phase = dk2ml::At<uint32_t>(human, g_fields.entityIdOffset) * 0.6180339887 + offset;
+    return phase - std::floor(phase);
+}
+
+float SmoothstepValue(float edge0, float edge1, float x)
+{
+    const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+float GlowSeenValue(const void* style, const Vec3& from, const Vec3& aim)
+{
+    const float glowAngle = ReadPacked<float>(style, kLbtdStyleGlowAngleOffset);
+    if (glowAngle >= 180.0f) {
+        return 1.0f;
+    }
+    const Vec3 camera = *game::BillboardCameraOrigin;
+    const Vec3 toCamera = NormalizedVec({camera.x - from.x, camera.y - from.y, camera.z - from.z});
+    const Vec3 direction = NormalizedVec(aim);
+    const float cosine = toCamera.x * direction.x + toCamera.y * direction.y + toCamera.z * direction.z;
+    const float angle = std::acos(std::clamp(cosine, -1.0f, 1.0f)) * 180.0f / kExtraPi;
+    return 1.0f - SmoothstepValue(glowAngle, glowAngle + kExtraGlowFadeDeg, angle);
+}
+
+uint32_t StyleRgbFromMemory(const void* style)
+{
+    const int color = ReadPacked<int>(style, kLbtdStyleColorOffset);
+    const int index = std::clamp(color, 0, 10);
+    const bool custom = index == 10;
+    const uint32_t red =
+        static_cast<uint32_t>(custom ? ReadPacked<int>(style, kLbtdStyleRedOffset) : kLightRgbPresets[index].red);
+    const uint32_t green =
+        static_cast<uint32_t>(custom ? ReadPacked<int>(style, kLbtdStyleGreenOffset) : kLightRgbPresets[index].green);
+    const uint32_t blue =
+        static_cast<uint32_t>(custom ? ReadPacked<int>(style, kLbtdStyleBlueOffset) : kLightRgbPresets[index].blue);
+    return (blue << 16) | (green << 8) | red;
+}
+
+void* ExtraRenderObject(void* entity)
+{
+    if (!entity || !game::EntityClientRenderObject2D.Resolved()) {
+        return nullptr;
+    }
+    return dk2ml::At<void*>(entity, game::EntityClientRenderObject2D.Offset());
+}
+
+void SetExtraSpriteColor(void* entity, uint32_t color)
+{
+    void* sprite = ExtraRenderObject(entity);
+    if (!sprite) {
+        return;
+    }
+    for (int vertex = 0; vertex < kQuadVertices; ++vertex) {
+        dk2ml::At<uint32_t>(sprite, g_fields.renderQuadOffset + vertex * g_fields.vertexSize +
+                                         g_fields.vertexColorOffset) = color;
+    }
+}
+
+void SetExtraSpriteSize(void* entity, float length, float width)
+{
+    void* sprite = ExtraRenderObject(entity);
+    if (!sprite) {
+        return;
+    }
+    dk2ml::At<float>(sprite, game::RenderObject2DSize.Offset() + game::Vector2X.Offset()) = length;
+    dk2ml::At<float>(sprite, game::RenderObject2DSize.Offset() + game::Vector2Y.Offset()) = width;
+    dk2ml::At<bool>(sprite, game::RenderObject2DNeedsUpdate.Offset()) = true;
+}
+
+void SetExtraSpriteTransform(void* entity, const Vec3& origin, const Matrix3& rotation)
+{
+    if (!entity || !game::EntityCommonSetTransform.Resolved()) {
+        return;
+    }
+    const float scale = dk2ml::At<float>(entity, g_fields.entityScaleOffset);
+    game::EntityCommonSetTransform(entity, &origin, &rotation, scale);
+}
+
+void DisableExtraLight(void* entity)
+{
+    dk2ml::At<bool>(entity, g_fields.lightDisabledOffset) = true;
+    for (const dk2ml::Field<uint8_t>* params : {&game::LightClientLight, &game::LightClientLightCurrent}) {
+        dk2ml::At<int32_t>(entity, params->Offset() + game::LightParamsLimitType.Offset()) =
+            static_cast<int32_t>(game::LightLimitNone.Get());
+    }
+    dk2ml::At<bool>(entity, g_fields.lightDataChangedOffset) = true;
+}
+
+void* LiveExtraEntity(ExtraSprite& piece)
+{
+    if (!piece.entity || piece.id == 0 || piece.id >= kEntityPoolSize) {
+        piece = {};
+        return nullptr;
+    }
+    if (!game::GameClient.Resolved() || !game::GameCommonEntityPool.Resolved()) {
+        return nullptr;
+    }
+    void* client = *game::GameClient;
+    if (!client) {
+        return nullptr;
+    }
+    void* const* pool = &dk2ml::At<void*>(client, game::GameCommonEntityPool.Offset());
+    if (pool[piece.id] != piece.entity) {
+        piece = {};
+        return nullptr;
+    }
+    return piece.entity;
+}
+
+void* CreateExtraSprite(int part, ExtraSprite& piece)
+{
+    if (!g_fields.extraBeamsReady || (part != kExtraGlowPart && part != kExtraConePart)) {
+        return nullptr;
+    }
+    bool& failed = part == kExtraGlowPart ? g_extraGlowTemplateFailed : g_extraConeTemplateFailed;
+    if (failed) {
+        return nullptr;
+    }
+    void* client = *game::GameClient;
+    if (!client) {
+        return nullptr;
+    }
+    void* entity = game::GameClientCreateRuntimeEntity(client, kExtraTemplateNames[part], nullptr, true);
+    if (!entity) {
+        failed = true;
+        if (!g_loggedExtraTemplateFailure) {
+            g_loggedExtraTemplateFailure = true;
+            Log("could not create LBTD sprite template \"%s\" for extra shield light columns; extra columns are "
+                "disabled until the next mission",
+                kExtraTemplateNames[part]);
+        }
+        return nullptr;
+    }
+    game::LightClientInit(entity);
+    DisableExtraLight(entity);
+    SetExtraSpriteColor(entity, 0);
+    const uint32_t id = dk2ml::At<uint32_t>(entity, g_fields.entityIdOffset);
+    if (id == 0 || id >= kEntityPoolSize) {
+        return nullptr;
+    }
+    piece.id = id;
+    piece.entity = entity;
+    return entity;
+}
+
+bool EnsureExtraSprite(int part, ExtraSprite& piece)
+{
+    if (LiveExtraEntity(piece)) {
+        return true;
+    }
+    piece = {};
+    return CreateExtraSprite(part, piece) != nullptr;
+}
+
+void HideExtraBeamsForHuman(void* human)
+{
+    const auto found = g_extraBeamSets.find(human);
+    if (found == g_extraBeamSets.end()) {
+        return;
+    }
+    for (ExtraBeamSprites& beam : found->second.beams) {
+        if (void* glow = LiveExtraEntity(beam.glow)) {
+            SetExtraSpriteColor(glow, 0);
+        }
+        if (void* cone = LiveExtraEntity(beam.cone)) {
+            SetExtraSpriteColor(cone, 0);
+        }
+    }
+}
+
+void MarkExtraSpriteDeleted(ExtraSprite& piece)
+{
+    if (void* entity = LiveExtraEntity(piece)) {
+        if (game::EntityFlags.Resolved() && game::EntityDeleteMe.Resolved()) {
+            dk2ml::At<uint32_t>(entity, game::EntityFlags.Offset()) |=
+                static_cast<uint32_t>(game::EntityDeleteMe.Get());
+        }
+    }
+    piece = {};
+}
+
+void DeleteExtraBeamsForHuman(void* human)
+{
+    const auto found = g_extraBeamSets.find(human);
+    if (found == g_extraBeamSets.end()) {
+        return;
+    }
+    for (ExtraBeamSprites& beam : found->second.beams) {
+        MarkExtraSpriteDeleted(beam.glow);
+        MarkExtraSpriteDeleted(beam.cone);
+    }
+    g_extraBeamSets.erase(found);
+}
+
+void DeleteAllExtraBeams()
+{
+    for (auto& entry : g_extraBeamSets) {
+        for (ExtraBeamSprites& beam : entry.second.beams) {
+            MarkExtraSpriteDeleted(beam.glow);
+            MarkExtraSpriteDeleted(beam.cone);
+        }
+    }
+    g_extraBeamSets.clear();
+    g_extraGlowTemplateFailed = false;
+    g_extraConeTemplateFailed = false;
+    g_loggedExtraTemplateFailure = false;
+}
+
+int ExtraBeamDestructorPre(DK2ML_Regs* regs, void*)
+{
+    DeleteExtraBeamsForHuman(reinterpret_cast<void*>(DK2ML_Arg(regs, 0)));
+    return DK2ML_CALL_ORIGINAL;
+}
+
+void UpdateExtraBeamsForShield(void* human, const ShieldBinding& binding, const Vec3& center, const Vec3& forward,
+                               float reachM, const void* style)
+{
+    const int total = std::clamp(binding.beamCount, kShieldBeamCountMin, kShieldBeamCountMax);
+    if (!g_fields.extraBeamsReady || !style || !ValidLbtdLightStyle(style) || total <= kShieldBeamCountMin ||
+        Editing()) {
+        HideExtraBeamsForHuman(human);
+        return;
+    }
+    const bool glowEnabled = ReadPacked<uint8_t>(style, kLbtdStyleGlowOffset) != 0;
+    const bool coneEnabled = ReadPacked<uint8_t>(style, kLbtdStyleConeOffset) != 0;
+    if (!glowEnabled && !coneEnabled) {
+        HideExtraBeamsForHuman(human);
+        return;
+    }
+
+    ExtraBeamSet& set = g_extraBeamSets[human];
+    HideExtraBeamsForHuman(human);
+
+    const float flicker = ReadPacked<float>(style, kLbtdStyleFlickerOffset);
+    const float glowSize = ReadPacked<float>(style, kLbtdStyleGlowSizeOffset);
+    const float coneLength = ReadPacked<float>(style, kLbtdStyleConeLengthOffset);
+    const float coneStrength = ReadPacked<float>(style, kLbtdStyleConeStrengthOffset);
+    const float widthDeg = ReadPacked<float>(style, kLbtdStyleWidthOffset);
+    const float spacingM = std::clamp(binding.beamSpacingCm, kShieldBeamSpacingMinCm, kShieldBeamSpacingMaxCm) * 0.01f;
+    const float halfSpan = (total - 1) * 0.5f;
+    const int primaryIndex = (total - 1) / 2;
+    const Vec3 aim = TiltedDirection(forward);
+    const Vec3 right = HorizontalRight(forward, dk2ml::At<Vec3>(human, g_fields.entityLeftOffset));
+    const uint32_t rgb = StyleRgbFromMemory(style);
+    const float level = 1.0f + flicker * kExtraFlickerAmount * WobbleValue(
+        (*game::GameClient ? dk2ml::At<int32_t>(*game::GameClient, game::GameCommonGameTime.Offset()) / 1000.0 : 0.0),
+        HumanPhase(human, 0.61));
+    const float length = std::min(coneLength, reachM);
+    const bool canCone = coneEnabled && length >= kExtraMinConeM;
+    const float coneWidth = kExtraConeOverscan * 2.0f * length * std::tan(widthDeg * 0.5f * kExtraPi / 180.0f);
+
+    int extraIndex = 0;
+    for (int i = 0; i < total && extraIndex < kExtraBeamsMax; ++i) {
+        if (i == primaryIndex) {
+            continue;
+        }
+        const float lateral = (i - halfSpan) * spacingM;
+        const Vec3 position{center.x + right.x * lateral, center.y + right.y * lateral, center.z + right.z * lateral};
+        ExtraBeamSprites& sprites = set.beams[extraIndex++];
+
+        if (glowEnabled) {
+            if (void* glow = LiveExtraEntity(sprites.glow) ? sprites.glow.entity
+                                                           : (EnsureExtraSprite(kExtraGlowPart, sprites.glow)
+                                                                  ? sprites.glow.entity
+                                                                  : nullptr)) {
+                const float seen = std::min(GlowSeenValue(style, position, aim) * level, 1.0f);
+                if (seen <= 0.0f) {
+                    SetExtraSpriteColor(glow, 0);
+                } else {
+                    const Matrix3 rotation = FacingRotation({0.0f, 0.0f, 1.0f});
+                    SetExtraSpriteTransform(glow, position, rotation);
+                    const float size = kExtraGlowSizeM * glowSize;
+                    SetExtraSpriteSize(glow, size, size);
+                    uint32_t color = static_cast<uint32_t>(std::lround(255.0f * seen)) << 24;
+                    for (int shift = 0; shift < 24; shift += 8) {
+                        color |= static_cast<uint32_t>(
+                                     std::lround(static_cast<float>((rgb >> shift) & 0xFF) * seen))
+                                 << shift;
+                    }
+                    SetExtraSpriteColor(glow, color);
+                }
+            }
+        }
+
+        if (canCone) {
+            if (void* cone = LiveExtraEntity(sprites.cone) ? sprites.cone.entity
+                                                           : (EnsureExtraSprite(kExtraConePart, sprites.cone)
+                                                                  ? sprites.cone.entity
+                                                                  : nullptr)) {
+                const Vec3 middle{position.x + aim.x * length * 0.5f, position.y + aim.y * length * 0.5f,
+                                  position.z + aim.z * length * 0.5f};
+                const Matrix3 rotation = AlongRotation(aim);
+                SetExtraSpriteTransform(cone, middle, rotation);
+                SetExtraSpriteSize(cone, length, coneWidth);
+                const uint32_t alpha =
+                    static_cast<uint32_t>(std::clamp(kExtraConeAlpha * coneStrength * level, 1.0f, 255.0f));
+                SetExtraSpriteColor(cone, (alpha << 24) | rgb);
+            }
+        }
+    }
+}
+
 int LightsShowPre(DK2ML_Regs* regs, void*)
 {
     regs->scratch[0] = 0;
@@ -1066,11 +1556,26 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
         return DK2ML_CALL_ORIGINAL;
     }
     ApplyShieldOffset(human, *static_cast<const Vec3*>(forwardRef), use.binding->offset, origin);
+    const Vec3 forward = *static_cast<const Vec3*>(forwardRef);
+    const Vec3 center = origin;
+    const int totalBeams = std::clamp(use.binding->beamCount, kShieldBeamCountMin, kShieldBeamCountMax);
+    const float spacingM = std::clamp(use.binding->beamSpacingCm, kShieldBeamSpacingMinCm, kShieldBeamSpacingMaxCm) *
+                           0.01f;
+    const int primaryIndex = (totalBeams - 1) / 2;
+    const Vec3 right = HorizontalRight(forward, dk2ml::At<Vec3>(human, g_fields.entityLeftOffset));
+    const float primaryLateral = (static_cast<float>(primaryIndex) - (totalBeams - 1) * 0.5f) * spacingM;
+    origin.x = center.x + right.x * primaryLateral;
+    origin.y = center.y + right.y * primaryLateral;
+    origin.z = center.z + right.z * primaryLateral;
     // LBTD keeps the caller's light-style and aiming direction; only the origin moves to the shield helper plus the
     // per-shield correction. The local copy lives for the whole hooked call and reaches the sprites and Blind_AddLight.
     g_threadLightFrom = origin;
     DK2ML_SetArg(regs, 2, reinterpret_cast<uint64_t>(&g_threadLightFrom));
     ApplyShieldBeamStyle(regs, style);
+    UpdateExtraBeamsForShield(human, *use.binding, center, forward, dk2ml::Arg<float>(regs, 4), style);
+    if (g_tlsUpdateHuman == human) {
+        g_tlsSawShieldLight = true;
+    }
     bool logFirstUse = false;
     const auto found = g_lastShownBinding.find(human);
     if (found == g_lastShownBinding.end()) {
@@ -1109,12 +1614,13 @@ int HumanUpdatePre(DK2ML_Regs* regs, void*)
 {
     regs->scratch[0] = 0;
     regs->scratch[1] = 0;
-    if (g_activation != Activation::Active || !g_lbtdHooked || !g_forceHookReady || !g_config.enabled ||
-        !g_config.forceGunLight || Editing()) {
+    void* human = reinterpret_cast<void*>(DK2ML_Arg(regs, 0));
+    g_tlsUpdateHuman = human;
+    g_tlsSawShieldLight = false;
+    if (g_activation != Activation::Active || !g_lbtdHooked || !g_updateHookReady || !g_config.enabled || !human) {
         return DK2ML_CALL_ORIGINAL;
     }
-    void* human = reinterpret_cast<void*>(DK2ML_Arg(regs, 0));
-    if (!human) {
+    if (!g_config.forceGunLight || !g_fields.forceReady || Editing()) {
         return DK2ML_CALL_ORIGINAL;
     }
     // Only the equipped, configured shield matters here. The helper node is resolved later in Lights_Show.
@@ -1167,12 +1673,18 @@ void HumanUpdatePost(DK2ML_Regs* regs, void*)
     void* human = reinterpret_cast<void*>(regs->scratch[1]);
     regs->scratch[0] = 0;
     regs->scratch[1] = 0;
-    if (!item) {
-        return;
+    if (item) {
+        // We only set the flag when it was false before the call, so restore exactly that state.
+        dk2ml::At<bool>(item, g_fields.hasLaserOffset) = false;
+        HideArtificialLaser(human);
     }
-    // We only set the flag when it was false before the call, so restore exactly that state.
-    dk2ml::At<bool>(item, g_fields.hasLaserOffset) = false;
-    HideArtificialLaser(human);
+    void* updateHuman = g_tlsUpdateHuman;
+    const bool sawShieldLight = g_tlsSawShieldLight;
+    g_tlsUpdateHuman = nullptr;
+    g_tlsSawShieldLight = false;
+    if (updateHuman && !sawShieldLight) {
+        HideExtraBeamsForHuman(updateHuman);
+    }
 }
 
 void Activate()
@@ -1216,27 +1728,38 @@ void Activate()
     g_lbtdLightsShow = lightsShow.address;
     g_lbtdHooked = true;
 
-    if (g_config.forceGunLight) {
-        if (g_fields.forceReady) {
-            g_forceHookReady = dk2ml::Hook(g_api, game::HumanClientUpdate, HumanUpdatePre, HumanUpdatePost);
-            if (!g_forceHookReady) {
-                Log("could not hook Human_Client::Update; shield light will only work on firearms that already have "
-                    "an LBTD light");
-            } else if (!g_fields.laserSuppressReady) {
-                Log("warning: game laser fields are unavailable; the gun-light assist may also show a weapon laser "
-                    "on a firearm without a stock laser");
-            }
-        } else {
-            Log("gun-light assist unavailable on this game build; shield light will only work on firearms that "
-                "already have an LBTD light");
+    if (g_fields.extraBeamsReady) {
+        g_extraDestructorHookReady =
+            dk2ml::Hook(g_api, game::HumanClientDeletingDestructor, ExtraBeamDestructorPre);
+        if (!g_extraDestructorHookReady) {
+            g_fields.extraBeamsReady = false;
+            Log("extra shield light columns unavailable: could not hook Human_Client destructor for cleanup");
         }
+    }
+    if ((g_config.forceGunLight && g_fields.forceReady) || g_fields.extraBeamsReady) {
+        g_updateHookReady = dk2ml::Hook(g_api, game::HumanClientUpdate, HumanUpdatePre, HumanUpdatePost);
+        if (!g_updateHookReady) {
+            g_fields.extraBeamsReady = false;
+            Log("could not hook Human_Client::Update; gun-light assist and extra shield light columns unavailable, "
+                "shield light only works on firearms with an existing LBTD light");
+        } else if (g_config.forceGunLight && g_fields.forceReady && !g_fields.laserSuppressReady) {
+            Log("warning: game laser fields are unavailable; the gun-light assist may also show a weapon laser on a "
+                "firearm without a stock laser");
+        }
+    } else if (g_config.forceGunLight && !g_fields.forceReady) {
+        Log("gun-light assist unavailable on this game build; shield light will only work on firearms that already "
+            "have an LBTD light");
+    }
+    if (!g_fields.extraBeamsReady) {
+        Log("extra visual shield light columns are unavailable on this game build; the main LBTD shield light still "
+            "works");
     }
 
     g_activation = Activation::Active;
-    Log("ready: LBTD Lights_Show RVA 0x%X via %s; %u shield binding(s); force_gun_light=%d; shield origin has priority "
-        "over the firearm light",
+    Log("ready: LBTD Lights_Show RVA 0x%X via %s; %u shield binding(s); force_gun_light=%d; extra_visual_columns=%d; "
+        "shield origin has priority over the firearm light",
         lightsShow.rva, lightsShow.method, static_cast<unsigned>(g_config.bindings.size()),
-        g_config.forceGunLight ? 1 : 0);
+        g_config.forceGunLight ? 1 : 0, g_fields.extraBeamsReady ? 1 : 0);
     if (g_config.debugLog) {
         for (const ShieldBinding& binding : g_config.bindings) {
             Log("debug: binding '%s' -> helper '%s'", binding.shield.c_str(), binding.helper.c_str());
@@ -1247,6 +1770,11 @@ void Activate()
 void OnPluginsLoaded(const DK2ML_Event*, void*)
 {
     Activate();
+}
+
+void OnMapLoaded(const DK2ML_Event*, void*)
+{
+    DeleteAllExtraBeams();
 }
 
 void OnFrame(const DK2ML_Event*, void*)
@@ -1275,9 +1803,14 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     // PLUGINS_LOADED fires after every plugin's init, so dk2_lightblind.dll is present no matter which mod loaded first.
     const bool pluginsLoaded = dk2ml::On(api, DK2ML_EVENT_PLUGINS_LOADED, OnPluginsLoaded);
     const bool frameFallback = dk2ml::On(api, DK2ML_EVENT_FRAME, OnFrame);
+    const bool mapLoaded = dk2ml::On(api, DK2ML_EVENT_MAP_LOADED, OnMapLoaded);
     if (!pluginsLoaded && !frameFallback) {
         Log("could not subscribe to PLUGINS_LOADED or FRAME; patch inactive");
         return 3;
+    }
+    if (!mapLoaded) {
+        Log("warning: could not subscribe to MAP_LOADED; extra shield light columns may persist until their owner is "
+            "destroyed");
     }
     if (g_config.enabled) {
         if (g_uiReady) {

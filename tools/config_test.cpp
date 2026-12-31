@@ -44,6 +44,9 @@ int main()
         !Near(defaultFbi->offset.sideCm, -3.80f)) {
         return Fail("default tuned offsets");
     }
+    for (const ShieldBinding& binding : defaults.bindings) {
+        if (binding.beamCount != 1 || !Near(binding.beamSpacingCm, 5.0f)) return Fail("default extra beams");
+    }
 
     constexpr std::string_view custom = R"INI(
 [general]
@@ -65,10 +68,15 @@ C Shield=99,99,99
 range_scale=2.25
 width_scale=9
 cone_length_scale=9
+
+[shield_beams]
+B Shield=3,8.5
+C Shield=9,99
 )INI";
     Config config;
     ParseConfigText(custom, config);
     ApplyOffsets(config);
+    ApplyBeamSettings(config);
     if (config.enabled || config.forceGunLight || config.autoDetect || !config.debugLog) {
         return Fail("general switches");
     }
@@ -88,6 +96,10 @@ cone_length_scale=9
     if (!Near(config.shieldLight.rangeScale, 2.25f) || !Near(config.shieldLight.widthScale, kShieldWidthScaleMax) ||
         !Near(config.shieldLight.coneLengthScale, kShieldConeLengthScaleMax)) {
         return Fail("shield beam scale parsing");
+    }
+    if (b->beamCount != 3 || !Near(b->beamSpacingCm, 8.5f) || c->beamCount != kShieldBeamCountMax ||
+        !Near(c->beamSpacingCm, kShieldBeamSpacingMaxCm)) {
+        return Fail("shield extra-beam parsing");
     }
 
     // Offsets can belong to a shield that XML discovery will add later.
@@ -114,6 +126,9 @@ range_scale=9
 width_scale=9
 cone_length_scale=9
 
+[shield_beams]
+Late Shield=9,99
+
 [extra]
 keep=1
 )INI";
@@ -126,9 +141,12 @@ keep=1
     }
     if (!savedBinding) return Fail("save binding");
     savedBinding->offset = {1.25f, -3.5f, 7.75f};
+    savedBinding->beamCount = 4;
+    savedBinding->beamSpacingCm = 7.25f;
     saved.shieldLight = {2.0f, 1.25f, 2.5f};
     std::string updated = UpdateOffsetsSection(existing, saved);
     updated = UpdateShieldLightSection(updated, saved);
+    updated = UpdateShieldBeamsSection(updated, saved);
     if (updated.find("; keep this comment") == std::string::npos || updated.find("[extra]") == std::string::npos ||
         updated.find("keep=1") == std::string::npos) {
         return Fail("preserve existing sections/comments");
@@ -137,6 +155,7 @@ keep=1
     ParseConfigText(updated, reparsed);
     AddOrReplaceBinding(reparsed, "Late Shield", "shield_light", true); // what XML auto-discovery does
     ApplyOffsets(reparsed);
+    ApplyBeamSettings(reparsed);
     const ShieldBinding* roundTrip = FindBinding(reparsed, "Late Shield");
     if (!roundTrip || !Near(roundTrip->offset.heightCm, 1.25f) || !Near(roundTrip->offset.backCm, -3.5f) ||
         !Near(roundTrip->offset.sideCm, 7.75f)) {
@@ -146,11 +165,17 @@ keep=1
         !Near(reparsed.shieldLight.coneLengthScale, 2.5f)) {
         return Fail("shield beam scale round trip");
     }
+    if (!roundTrip || roundTrip->beamCount != 4 || !Near(roundTrip->beamSpacingCm, 7.25f)) {
+        return Fail("shield extra-beam round trip");
+    }
     if (updated.find("Late Shield=99,99,99") != std::string::npos) {
         return Fail("old offsets section not removed");
     }
     if (updated.find("range_scale=9") != std::string::npos) {
         return Fail("old shield light section not removed");
+    }
+    if (updated.find("Late Shield=9,99") != std::string::npos) {
+        return Fail("old shield beam section not removed");
     }
 
     std::puts("config self-test: ok");

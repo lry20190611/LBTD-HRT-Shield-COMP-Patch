@@ -133,6 +133,39 @@ float ParseStoredFloat(std::string_view text, float fallback, float min, float m
     return ClampOffset(parsed, min, max);
 }
 
+bool ParseBeamEntry(std::string_view text, int& count, float& spacingCm)
+{
+    const std::string value = Unquote(std::string(text));
+    const char* p = value.c_str();
+    char* end = nullptr;
+    const long parsedCount = std::strtol(p, &end, 10);
+    if (end == p) {
+        return false;
+    }
+    p = end;
+    while (*p == ' ' || *p == '\t') ++p;
+    if (*p != ',') {
+        return false;
+    }
+    ++p;
+    while (*p == ' ' || *p == '\t') ++p;
+    char* spacingEnd = nullptr;
+    const float parsedSpacing = std::strtof(p, &spacingEnd);
+    if (spacingEnd == p || !std::isfinite(parsedSpacing)) {
+        return false;
+    }
+    p = spacingEnd;
+    while (*p == ' ' || *p == '\t') ++p;
+    if (*p != '\0') {
+        return false;
+    }
+    count = parsedCount < kShieldBeamCountMin ? kShieldBeamCountMin
+           : parsedCount > kShieldBeamCountMax ? kShieldBeamCountMax
+                                               : static_cast<int>(parsedCount);
+    spacingCm = ClampOffset(parsedSpacing, kShieldBeamSpacingMinCm, kShieldBeamSpacingMaxCm);
+    return true;
+}
+
 std::string ReplaceSection(std::string_view existingConfig, std::string_view wantedSection,
                            const std::vector<std::string>& bodyLines)
 {
@@ -211,7 +244,14 @@ constexpr const char* kDefaultConfig =
     "; Range also controls how far this tactical light can blind.\r\n"
     "range_scale=1.50\r\n"
     "width_scale=2.00\r\n"
-    "cone_length_scale=2.00\r\n";
+    "cone_length_scale=2.00\r\n"
+    "\r\n"
+    "[shield_beams]\r\n"
+    "; Total light columns (1..5, including the main LBTD beam), spacing in cm (0..30) along the light's right axis.\r\n"
+    "; Extra columns are visual-only; the main LBTD beam keeps blind/strobe logic.\r\n"
+    "HRT Shield HS Lvl IIIA=1,5.00\r\n"
+    "HRT Shield Rifle Lvl III++=1,5.00\r\n"
+    "FBI Shield HS Lvl IIIA=1,5.00\r\n";
 
 } // namespace
 
@@ -348,6 +388,29 @@ void ParseConfigText(std::string_view text, Config& config)
                 config.shieldLight.coneLengthScale = ParseStoredFloat(
                     value, config.shieldLight.coneLengthScale, kShieldConeLengthScaleMin, kShieldConeLengthScaleMax);
             }
+        } else if (section == "shield_beams") {
+            if (equals == std::string::npos) {
+                continue;
+            }
+            const std::string shield = Unquote(line.substr(0, equals));
+            int count = kShieldBeamCountMin;
+            float spacingCm = kDefaultShieldBeamSpacingCm;
+            if (shield.empty() || !ParseBeamEntry(line.substr(equals + 1), count, spacingCm)) {
+                continue;
+            }
+            bool replaced = false;
+            for (Config::BeamEntry& entry : config.beams) {
+                if (EqualsNoCase(entry.shield, shield)) {
+                    entry.shield = shield;
+                    entry.count = count;
+                    entry.spacingCm = spacingCm;
+                    replaced = true;
+                    break;
+                }
+            }
+            if (!replaced) {
+                config.beams.push_back({shield, count, spacingCm});
+            }
         }
     }
 }
@@ -358,6 +421,18 @@ void ApplyOffsets(Config& config)
         for (const Config::OffsetEntry& entry : config.offsets) {
             if (EqualsNoCase(entry.shield, binding.shield)) {
                 binding.offset = entry.offset;
+            }
+        }
+    }
+}
+
+void ApplyBeamSettings(Config& config)
+{
+    for (ShieldBinding& binding : config.bindings) {
+        for (const Config::BeamEntry& entry : config.beams) {
+            if (EqualsNoCase(entry.shield, binding.shield)) {
+                binding.beamCount = entry.count;
+                binding.beamSpacingCm = entry.spacingCm;
             }
         }
     }
@@ -409,4 +484,20 @@ std::string UpdateShieldLightSection(std::string_view existingConfig, const Conf
         coneLength,
     };
     return ReplaceSection(existingConfig, "shield_light", body);
+}
+
+std::string UpdateShieldBeamsSection(std::string_view existingConfig, const Config& config)
+{
+    std::vector<std::string> body = {
+        "; Total light columns (1..5, including the main LBTD beam), spacing in cm (0..30) along the light's right "
+        "axis.",
+        "; Extra columns are visual-only; the main LBTD beam keeps blind/strobe logic.",
+    };
+    char line[512] = {};
+    for (const ShieldBinding& binding : config.bindings) {
+        std::snprintf(line, sizeof(line), "%s=%d,%.2f", binding.shield.c_str(), binding.beamCount,
+                      binding.beamSpacingCm);
+        body.emplace_back(line);
+    }
+    return ReplaceSection(existingConfig, "shield_beams", body);
 }

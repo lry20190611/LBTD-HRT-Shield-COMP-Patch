@@ -20,6 +20,12 @@ constexpr float kShieldWidthScaleMax = 4.0f;
 constexpr float kShieldConeLengthScaleMin = 0.5f;
 constexpr float kShieldConeLengthScaleMax = 3.0f;
 
+constexpr int kShieldBeamCountMin = 1;
+constexpr int kShieldBeamCountMax = 5;
+constexpr float kShieldBeamSpacingMinCm = 0.0f;
+constexpr float kShieldBeamSpacingMaxCm = 30.0f;
+constexpr float kDefaultShieldBeamSpacingCm = 5.0f;
+
 struct ShieldOffset {
     float heightCm = 0.0f; // up positive
     float backCm = 0.0f;   // behind the light's aim direction positive
@@ -31,6 +37,8 @@ struct ShieldBinding {
     std::string helper;
     ShieldOffset offset;
     bool autoDetected = false;
+    int beamCount = kShieldBeamCountMin;
+    float beamSpacingCm = kDefaultShieldBeamSpacingCm;
 };
 
 struct ShieldLightStyle {
@@ -52,7 +60,13 @@ struct Config {
         std::string shield;
         ShieldOffset offset;
     };
+    struct BeamEntry {
+        std::string shield;
+        int count = kShieldBeamCountMin;
+        float spacingCm = kDefaultShieldBeamSpacingCm;
+    };
     std::vector<OffsetEntry> offsets;
+    std::vector<BeamEntry> beams;
 };
 
 Config BuiltinConfig();
@@ -62,6 +76,7 @@ const char* DefaultConfigText();
 // are kept so ApplyOffsets can attach them after XML auto-discovery has added more bindings.
 void ParseConfigText(std::string_view text, Config& config);
 void ApplyOffsets(Config& config);
+void ApplyBeamSettings(Config& config);
 
 bool IsShieldDisabled(const Config& config, std::string_view shield);
 const ShieldBinding* FindBinding(const Config& config, std::string_view shield);
@@ -72,3 +87,6 @@ std::string UpdateOffsetsSection(std::string_view existingConfig, const Config& 
 
 // Replaces only the [shield_light] section, keeping all other text.
 std::string UpdateShieldLightSection(std::string_view existingConfig, const Config& config);
+
+// Replaces only the [shield_beams] section, keeping all other text.
+std::string UpdateShieldBeamsSection(std::string_view existingConfig, const Config& config);
