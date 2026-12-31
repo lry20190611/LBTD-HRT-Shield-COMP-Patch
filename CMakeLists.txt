@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(LBTD_HRT_Shield_COMP_Patch VERSION 1.0.1 LANGUAGES CXX)
+project(LBTD_HRT_Shield_COMP_Patch VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -13,6 +13,8 @@ endif()
 add_library(${PROJECT_NAME} SHARED
     src/Plugin.cpp
     src/LBTDLocator.cpp
+    src/Config.cpp
+    src/ShieldXml.cpp
 )
 
 target_include_directories(${PROJECT_NAME} PRIVATE

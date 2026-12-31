@@ -1,0 +1,126 @@
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <string_view>
+
+#include "Config.h"
+
+namespace {
+
+int Fail(const char* message)
+{
+    std::fprintf(stderr, "config self-test failed: %s\n", message);
+    return 1;
+}
+
+bool Near(float a, float b)
+{
+    return std::fabs(a - b) < 0.001f;
+}
+
+} // namespace
+
+int main()
+{
+    Config defaults;
+    ParseConfigText(DefaultConfigText(), defaults);
+    ApplyOffsets(defaults);
+    if (defaults.bindings.size() != 3 || !defaults.enabled || !defaults.forceGunLight || !defaults.autoDetect ||
+        defaults.debugLog) {
+        return Fail("default values");
+    }
+    for (const ShieldBinding& binding : defaults.bindings) {
+        if (binding.helper != "shield_light" || !Near(binding.offset.heightCm, 0.0f) ||
+            !Near(binding.offset.backCm, 0.0f) || !Near(binding.offset.sideCm, 0.0f)) {
+            return Fail("default binding/offset");
+        }
+    }
+
+    constexpr std::string_view custom = R"INI(
+[general]
+enabled=0
+force_gun_light=0
+auto_detect=0
+debug_log=1
+
+[shields]
+A Shield=off
+B Shield=on
+C Shield=custom_helper
+
+[shield_offsets]
+B Shield=1.5,-2,3
+C Shield=99,99,99
+)INI";
+    Config config;
+    ParseConfigText(custom, config);
+    ApplyOffsets(config);
+    if (config.enabled || config.forceGunLight || config.autoDetect || !config.debugLog) {
+        return Fail("general switches");
+    }
+    if (config.bindings.size() != 2 || !IsShieldDisabled(config, "A Shield")) {
+        return Fail("disable handling");
+    }
+    const ShieldBinding* b = FindBinding(config, "B Shield");
+    const ShieldBinding* c = FindBinding(config, "c shield");
+    if (!b || b->helper != "shield_light" || !Near(b->offset.heightCm, 1.5f) || !Near(b->offset.backCm, -2.0f) ||
+        !Near(b->offset.sideCm, 3.0f)) {
+        return Fail("B binding/offset");
+    }
+    if (!c || c->helper != "custom_helper" || !Near(c->offset.heightCm, kShieldHeightMaxCm) ||
+        !Near(c->offset.backCm, kShieldBackMaxCm) || !Near(c->offset.sideCm, kShieldSideMaxCm)) {
+        return Fail("C helper/offset clamp");
+    }
+
+    // Offsets can belong to a shield that XML discovery will add later.
+    Config pending;
+    ParseConfigText("[shield_offsets]\nLate Shield=4,5,6\n", pending);
+    if (FindBinding(pending, "Late Shield")) return Fail("offset section must not create a binding");
+    AddOrReplaceBinding(pending, "Late Shield", "shield_light", true);
+    ApplyOffsets(pending);
+    const ShieldBinding* late = FindBinding(pending, "Late Shield");
+    if (!late || !late->autoDetected || !Near(late->offset.heightCm, 4.0f) || !Near(late->offset.backCm, 5.0f) ||
+        !Near(late->offset.sideCm, 6.0f)) {
+        return Fail("pending offset after auto binding");
+    }
+
+    constexpr std::string_view existing = R"INI(; keep this comment
+[general]
+auto_detect=1
+
+[shield_offsets]
+Late Shield=99,99,99
+
+[extra]
+keep=1
+)INI";
+    Config saved;
+    ParseConfigText(existing, saved);
+    AddOrReplaceBinding(saved, "Late Shield", "shield_light", true);
+    ShieldBinding* savedBinding = nullptr;
+    for (ShieldBinding& binding : saved.bindings) {
+        if (binding.shield == "Late Shield") savedBinding = &binding;
+    }
+    if (!savedBinding) return Fail("save binding");
+    savedBinding->offset = {1.25f, -3.5f, 7.75f};
+    const std::string updated = UpdateOffsetsSection(existing, saved);
+    if (updated.find("; keep this comment") == std::string::npos || updated.find("[extra]") == std::string::npos ||
+        updated.find("keep=1") == std::string::npos) {
+        return Fail("preserve existing sections/comments");
+    }
+    Config reparsed;
+    ParseConfigText(updated, reparsed);
+    AddOrReplaceBinding(reparsed, "Late Shield", "shield_light", true); // what XML auto-discovery does
+    ApplyOffsets(reparsed);
+    const ShieldBinding* roundTrip = FindBinding(reparsed, "Late Shield");
+    if (!roundTrip || !Near(roundTrip->offset.heightCm, 1.25f) || !Near(roundTrip->offset.backCm, -3.5f) ||
+        !Near(roundTrip->offset.sideCm, 7.75f)) {
+        return Fail("offsets round trip");
+    }
+    if (updated.find("Late Shield=99,99,99") != std::string::npos) {
+        return Fail("old offsets section not removed");
+    }
+
+    std::puts("config self-test: ok");
+    return 0;
+}

@@ -31,7 +31,9 @@
 #include <unordered_set>
 #include <vector>
 
+#include "Config.h"
 #include "LBTDLocator.h"
+#include "ShieldXml.h"
 #include "dk2ml.hpp"
 
 #ifndef PLUGIN_VERSION
@@ -44,18 +46,6 @@ namespace {
 
 struct Vec3 {
     float x, y, z;
-};
-
-struct Binding {
-    std::string shield;
-    std::string helper;
-};
-
-struct Config {
-    bool enabled = true;
-    bool forceGunLight = true;
-    bool debugLog = false;
-    std::vector<Binding> bindings;
 };
 
 struct GameFields {
@@ -106,12 +96,11 @@ struct GameFields {
 };
 
 struct ShieldUse {
-    const Binding* binding = nullptr;
+    const ShieldBinding* binding = nullptr;
     int slot = -1;
     const void* node = nullptr;
 };
 
-constexpr const char* kDefaultHelper = "shield_light";
 constexpr int kMaxLoggedHumans = 64;
 constexpr int kQuadVertices = 4;
 
@@ -129,13 +118,20 @@ Activation g_activation = Activation::Idle;
 void* g_lbtdLightsShow = nullptr;
 bool g_lbtdHooked = false;
 bool g_forceHookReady = false;
-std::unordered_map<void*, const Binding*> g_lastShownBinding;
+std::unordered_map<void*, const ShieldBinding*> g_lastShownBinding;
 std::unordered_set<void*> g_loggedGunAssist;
 std::unordered_set<std::string> g_loggedMissingHelpers;
 std::unordered_set<void*> g_loggedOriginFailures;
 std::unordered_set<void*> g_loggedLightsShowCalls;
 
 thread_local Vec3 g_threadLightFrom;
+
+bool g_uiReady = false;
+bool g_uiOpen = false;
+int g_uiSelected = 0;
+bool g_uiCapturing = false;
+bool g_uiDirty = false;
+DWORD g_uiLastChange = 0;
 
 namespace game {
 
@@ -184,77 +180,44 @@ dk2ml::Enum EquipmentShield{"EquipmentType::eType", "SHIELD", dk2ml::Optional};
 dk2ml::Enum EquipmentFirearm{"EquipmentType::eType", "FIREARM", dk2ml::Optional};
 dk2ml::Enum EquipmentEquipped{"eEquipmentState", "EQUIPMENT_STATE_EQUIPPED", dk2ml::Optional};
 dk2ml::Enum InventoryCount{"Inventory::eType", "NUM_VALUES", dk2ml::Optional};
+dk2ml::Enum GameStateRunning{"GameClient::eCGameState", "CGAMESTATE_RUNNING", dk2ml::Optional};
 
 dk2ml::Global<void*> Editor{"g_pEditor", dk2ml::Optional};
 
+namespace imgui {
+
+struct ImVec2 {
+    float x, y;
+};
+
+dk2ml::Fn<bool(const char*, bool*, int)> Begin{"ImGui::Begin", dk2ml::Optional};
+dk2ml::Fn<void()> End{"ImGui::End", dk2ml::Optional};
+dk2ml::Fn<bool(const char*, int, void*, const void*, const void*, const char*, int)> SliderScalar{
+    "ImGui::SliderScalar", dk2ml::Optional};
+dk2ml::Fn<bool(const char*, const ImVec2&)> Button{"ImGui::Button", dk2ml::Optional};
+dk2ml::Fn<bool(const char*, const ImVec2&, int)> ButtonEx{"ImGui::ButtonEx", dk2ml::Optional};
+dk2ml::Fn<void(const char*, ...)> Text{"ImGui::Text", dk2ml::Optional};
+dk2ml::Fn<void(const char*, ...)> TextDisabled{"ImGui::TextDisabled", dk2ml::Optional};
+dk2ml::Fn<void()> Separator{"ImGui::Separator", dk2ml::Optional};
+dk2ml::Fn<void(int)> SeparatorEx{"ImGui::SeparatorEx", dk2ml::Optional};
+dk2ml::Fn<void()> Spacing{"ImGui::Spacing", dk2ml::Optional};
+dk2ml::Fn<bool(const char*, int*, bool (*)(void*, int, const char**), void*, int, int)> Combo{
+    "?Combo@ImGui@@YA_NPEBDPEAHP6A_NPEAXHPEAPEBD@Z2HH@Z", dk2ml::Optional};
+dk2ml::Global<void*> GImGui{"GImGui", dk2ml::Optional};
+dk2ml::Field<uint8_t> ImGuiContextIO{"ImGuiContext", "IO", dk2ml::Optional};
+dk2ml::Field<bool> ImGuiIOWantCaptureMouse{"ImGuiIO", "WantCaptureMouse", dk2ml::Optional};
+dk2ml::Field<bool> ImGuiIOWantCaptureKeyboard{"ImGuiIO", "WantCaptureKeyboard", dk2ml::Optional};
+dk2ml::Enum DataTypeFloat{"ImGuiDataType_", "ImGuiDataType_Float", dk2ml::Optional};
+dk2ml::Enum WindowFlagsNoCollapse{"ImGuiWindowFlags_", "ImGuiWindowFlags_NoCollapse", dk2ml::Optional};
+dk2ml::Enum WindowFlagsAlwaysAutoResize{"ImGuiWindowFlags_", "ImGuiWindowFlags_AlwaysAutoResize",
+                                        dk2ml::Optional};
+dk2ml::Enum ButtonFlagsAlignTextBaseLine{"ImGuiButtonFlagsPrivate_", "ImGuiButtonFlags_AlignTextBaseLine",
+                                         dk2ml::Optional};
+dk2ml::Enum SeparatorFlagsHorizontal{"ImGuiSeparatorFlags_", "ImGuiSeparatorFlags_Horizontal", dk2ml::Optional};
+
+} // namespace imgui
+
 } // namespace game
-
-bool EqualsNoCase(std::string_view a, std::string_view b)
-{
-    if (a.size() != b.size()) {
-        return false;
-    }
-    for (size_t i = 0; i < a.size(); ++i) {
-        unsigned char ca = static_cast<unsigned char>(a[i]);
-        unsigned char cb = static_cast<unsigned char>(b[i]);
-        if (ca >= 'A' && ca <= 'Z') {
-            ca = static_cast<unsigned char>(ca - 'A' + 'a');
-        }
-        if (cb >= 'A' && cb <= 'Z') {
-            cb = static_cast<unsigned char>(cb - 'A' + 'a');
-        }
-        if (ca != cb) {
-            return false;
-        }
-    }
-    return true;
-}
-
-std::string Trim(std::string_view text)
-{
-    size_t begin = 0;
-    size_t end = text.size();
-    while (begin < end && (text[begin] == ' ' || text[begin] == '\t' || text[begin] == '\r' || text[begin] == '\n')) {
-        ++begin;
-    }
-    while (end > begin &&
-           (text[end - 1] == ' ' || text[end - 1] == '\t' || text[end - 1] == '\r' || text[end - 1] == '\n')) {
-        --end;
-    }
-    return std::string(text.substr(begin, end - begin));
-}
-
-std::string LowerAscii(std::string text)
-{
-    for (char& c : text) {
-        if (c >= 'A' && c <= 'Z') {
-            c = static_cast<char>(c - 'A' + 'a');
-        }
-    }
-    return text;
-}
-
-std::string Unquote(std::string text)
-{
-    text = Trim(text);
-    if (text.size() >= 2 && ((text.front() == '"' && text.back() == '"') ||
-                             (text.front() == '\'' && text.back() == '\''))) {
-        text = text.substr(1, text.size() - 2);
-    }
-    return text;
-}
-
-bool ParseBool(const std::string& text, bool fallback)
-{
-    const std::string value = LowerAscii(Trim(text));
-    if (value == "1" || value == "on" || value == "yes" || value == "true") {
-        return true;
-    }
-    if (value == "0" || value == "off" || value == "no" || value == "false") {
-        return false;
-    }
-    return fallback;
-}
 
 std::string WideToUtf8(std::wstring_view text)
 {
@@ -290,105 +253,6 @@ std::string DecodeTextFile(const std::string& raw)
     return raw;
 }
 
-constexpr const char* kDefaultConfig =
-    "; LBTD & HRT Shield COMP Patch\r\n"
-    ";\r\n"
-    "; [shields] lines bind a shield equipment template to the helper/attachSlot on that shield\r\n"
-    "; whose world position Lights_Show should use as the tactical-light origin.\r\n"
-    "; A bare name or an empty/on/1 value uses shield_light. Set a value to off to disable that line.\r\n"
-    "; Restart the game after editing this file.\r\n"
-    "\r\n"
-    "[general]\r\n"
-    "enabled=1\r\n"
-    "force_gun_light=1\r\n"
-    "debug_log=0\r\n"
-    "\r\n"
-    "[shields]\r\n"
-    "HRT Shield HS Lvl IIIA=shield_light\r\n"
-    "HRT Shield Rifle Lvl III++=shield_light\r\n"
-    "FBI Shield HS Lvl IIIA=shield_light\r\n"
-    "; Add other shields here, for example:\r\n"
-    "; My Custom Shield=shield_light\r\n";
-
-void AddOrReplaceBinding(Config& config, const std::string& shield, const std::string& helper)
-{
-    for (Binding& binding : config.bindings) {
-        if (EqualsNoCase(binding.shield, shield)) {
-            binding.helper = helper;
-            return;
-        }
-    }
-    config.bindings.push_back({shield, helper});
-}
-
-void ParseConfigText(const std::string& text, Config& config)
-{
-    config = Config{};
-    std::string section;
-    size_t position = 0;
-    while (position <= text.size()) {
-        size_t end = text.find('\n', position);
-        if (end == std::string::npos) {
-            end = text.size();
-        }
-        std::string line = Trim(std::string_view(text).substr(position, end - position));
-        position = end == text.size() ? text.size() + 1 : end + 1;
-        if (line.empty() || line[0] == ';' || line[0] == '#') {
-            continue;
-        }
-        if (line.size() >= 2 && line.front() == '[' && line.back() == ']') {
-            section = LowerAscii(Trim(std::string_view(line).substr(1, line.size() - 2)));
-            continue;
-        }
-        const size_t equals = line.find('=');
-        if (section == "general") {
-            if (equals == std::string::npos) {
-                continue;
-            }
-            const std::string key = LowerAscii(Trim(std::string_view(line).substr(0, equals)));
-            const std::string value = Unquote(line.substr(equals + 1));
-            if (key == "enabled") {
-                config.enabled = ParseBool(value, config.enabled);
-            } else if (key == "force_gun_light") {
-                config.forceGunLight = ParseBool(value, config.forceGunLight);
-            } else if (key == "debug_log") {
-                config.debugLog = ParseBool(value, config.debugLog);
-            }
-        } else if (section == "shields") {
-            std::string shield = Unquote(equals == std::string::npos ? line : line.substr(0, equals));
-            std::string value = equals == std::string::npos ? std::string{} : Unquote(line.substr(equals + 1));
-            if (shield.empty()) {
-                continue;
-            }
-            const std::string lowered = LowerAscii(value);
-            if (lowered == "off" || lowered == "0" || lowered == "no" || lowered == "false" || lowered == "none") {
-                config.bindings.erase(
-                    std::remove_if(config.bindings.begin(), config.bindings.end(),
-                                   [&](const Binding& b) { return EqualsNoCase(b.shield, shield); }),
-                    config.bindings.end());
-                continue;
-            }
-            std::string helper = value;
-            if (helper.empty() || lowered == "on" || lowered == "1" || lowered == "yes" ||
-                lowered == "true" || lowered == "default") {
-                helper = kDefaultHelper;
-            }
-            AddOrReplaceBinding(config, shield, helper);
-        }
-    }
-}
-
-Config BuiltinConfig()
-{
-    Config config;
-    config.bindings = {
-        {"HRT Shield HS Lvl IIIA", kDefaultHelper},
-        {"HRT Shield Rifle Lvl III++", kDefaultHelper},
-        {"FBI Shield HS Lvl IIIA", kDefaultHelper},
-    };
-    return config;
-}
-
 void Log(const char* format, ...)
 {
     if (!g_api || !g_api->Log) {
@@ -415,61 +279,160 @@ void DebugLog(const char* format, ...)
     g_api->Log("%s", buffer);
 }
 
+std::filesystem::path GameRootDirectory()
+{
+    wchar_t path[4096] = {};
+    const DWORD length = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
+    if (length == 0 || length >= std::size(path)) {
+        return {};
+    }
+    return std::filesystem::path(std::wstring(path, length)).parent_path();
+}
+
+void AddEquipmentRoot(std::vector<std::filesystem::path>& roots, const std::filesystem::path& modDirectory)
+{
+    std::error_code error;
+    const std::filesystem::path equipment = modDirectory / L"equipment";
+    if (std::filesystem::is_directory(equipment, error)) {
+        roots.push_back(equipment);
+    }
+}
+
+void AddInstalledModsUnder(std::vector<std::filesystem::path>& roots, const std::filesystem::path& folder)
+{
+    std::error_code error;
+    std::filesystem::directory_iterator it(folder, std::filesystem::directory_options::skip_permission_denied, error);
+    const std::filesystem::directory_iterator end;
+    while (!error && it != end) {
+        if (it->is_directory(error)) {
+            AddEquipmentRoot(roots, it->path());
+        }
+        it.increment(error);
+        if (error) {
+            error.clear();
+        }
+    }
+}
+
+std::vector<std::filesystem::path> InstalledEquipmentRoots()
+{
+    std::vector<std::filesystem::path> roots;
+    const std::filesystem::path gameRoot = GameRootDirectory();
+    if (gameRoot.empty()) {
+        return roots;
+    }
+    AddEquipmentRoot(roots, gameRoot / L"data");
+    AddInstalledModsUnder(roots, gameRoot / L"mods");
+    AddInstalledModsUnder(roots, gameRoot / L"mods_upload");
+    AddInstalledModsUnder(roots, gameRoot / L"mods_native");
+    // <steamapps>/common/<game> -> <steamapps>/workshop/content/1239080
+    const std::filesystem::path steamApps = gameRoot.parent_path().parent_path();
+    AddInstalledModsUnder(roots, steamApps / L"workshop" / L"content" / L"1239080");
+    return roots;
+}
+
+void DiscoverShieldsFromXml()
+{
+    if (!g_config.autoDetect) {
+        return;
+    }
+    const std::vector<std::filesystem::path> roots = InstalledEquipmentRoots();
+    const ShieldXmlDiscovery found = DiscoverShieldLightShields(roots, kDefaultHelper);
+    std::vector<std::string> added;
+    for (const std::string& name : found.names) {
+        if (IsShieldDisabled(g_config, name) || FindBinding(g_config, name)) {
+            continue;
+        }
+        AddOrReplaceBinding(g_config, name, kDefaultHelper, true);
+        added.push_back(name);
+    }
+    Log("auto-detect: %zu equipment XML file(s) read, %zu shield template(s), %zu with attachSlot '%s'; %zu unique "
+        "shield(s), added %zu binding(s), total %zu",
+        found.xmlFilesRead, found.shieldTemplates, found.matchingTemplates, kDefaultHelper, found.names.size(),
+        added.size(), g_config.bindings.size());
+    if (g_config.debugLog) {
+        for (const std::string& name : added) {
+            Log("debug: auto-bound shield '%s' -> helper '%s'", name.c_str(), kDefaultHelper);
+        }
+    }
+}
+
+bool SaveShieldOffsets()
+{
+    if (g_configFile.empty()) {
+        Log("shield offsets not saved: config path unavailable");
+        return false;
+    }
+    const std::filesystem::path path(g_configFile);
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        Log("shield offsets not saved: cannot read %ls", g_configFile.c_str());
+        return false;
+    }
+    const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    const std::string updated = UpdateOffsetsSection(DecodeTextFile(raw), g_config);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        Log("shield offsets not saved: cannot write %ls", g_configFile.c_str());
+        return false;
+    }
+    out.write(updated.data(), static_cast<std::streamsize>(updated.size()));
+    out.close();
+    if (!out) {
+        Log("shield offsets not saved: write failed for %ls", g_configFile.c_str());
+        return false;
+    }
+    DebugLog("saved shield light offsets for %zu binding(s)", g_config.bindings.size());
+    return true;
+}
+
 void LoadConfig()
 {
     g_config = BuiltinConfig();
+    g_configFile.clear();
     const wchar_t* base = g_api && g_api->GetConfigDir ? g_api->GetConfigDir() : L"";
-    if (!base || !base[0]) {
-        Log("config directory unavailable; using built-in shield bindings");
-        return;
-    }
-    g_configFile = std::wstring(base) + L"settings.ini";
-    const std::filesystem::path path(g_configFile);
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-
-    if (!std::filesystem::exists(path, error)) {
-        std::ofstream out(path, std::ios::binary | std::ios::trunc);
-        if (out) {
-            out.write(kDefaultConfig, static_cast<std::streamsize>(std::strlen(kDefaultConfig)));
-            out.close();
-            g_config = BuiltinConfig();
-            Log("created default config: %ls", g_configFile.c_str());
+    if (base && base[0]) {
+        g_configFile = std::wstring(base) + L"settings.ini";
+        const std::filesystem::path path(g_configFile);
+        std::error_code error;
+        std::filesystem::create_directories(path.parent_path(), error);
+        if (!std::filesystem::exists(path, error)) {
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            if (out) {
+                const char* defaults = DefaultConfigText();
+                out.write(defaults, static_cast<std::streamsize>(std::strlen(defaults)));
+                out.close();
+                g_config = BuiltinConfig();
+                Log("created default config: %ls", g_configFile.c_str());
+            } else {
+                Log("could not create config %ls; using built-in shield bindings", g_configFile.c_str());
+            }
         } else {
-            Log("could not create config %ls; using built-in shield bindings", g_configFile.c_str());
+            std::ifstream in(path, std::ios::binary);
+            if (!in) {
+                Log("could not read config %ls; using built-in shield bindings", g_configFile.c_str());
+            } else {
+                const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                const std::string decoded = DecodeTextFile(raw);
+                if (decoded.empty()) {
+                    Log("config %ls is empty; no manual shield bindings", g_configFile.c_str());
+                    g_config.bindings.clear();
+                } else {
+                    ParseConfigText(decoded, g_config);
+                }
+            }
         }
-        return;
+    } else {
+        Log("config directory unavailable; using built-in shield bindings");
     }
 
-    std::ifstream in(path, std::ios::binary);
-    if (!in) {
-        Log("could not read config %ls; using built-in shield bindings", g_configFile.c_str());
-        return;
-    }
-    const std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    const std::string decoded = DecodeTextFile(raw);
-    if (decoded.empty()) {
-        Log("config %ls is empty; no shield bindings loaded", g_configFile.c_str());
-        g_config.bindings.clear();
-        return;
-    }
-    ParseConfigText(decoded, g_config);
-    Log("config: %ls (%u shield binding(s), enabled=%d, force_gun_light=%d, debug_log=%d)", g_configFile.c_str(),
-        static_cast<unsigned>(g_config.bindings.size()), g_config.enabled ? 1 : 0, g_config.forceGunLight ? 1 : 0,
+    Log("config: %ls (%u manual shield binding(s), enabled=%d, force_gun_light=%d, auto_detect=%d, debug_log=%d)",
+        g_configFile.empty() ? L"(memory)" : g_configFile.c_str(), static_cast<unsigned>(g_config.bindings.size()),
+        g_config.enabled ? 1 : 0, g_config.forceGunLight ? 1 : 0, g_config.autoDetect ? 1 : 0,
         g_config.debugLog ? 1 : 0);
-}
-
-const Binding* FindBinding(const char* name)
-{
-    if (!name) {
-        return nullptr;
-    }
-    for (const Binding& binding : g_config.bindings) {
-        if (EqualsNoCase(binding.shield, name)) {
-            return &binding;
-        }
-    }
-    return nullptr;
+    DiscoverShieldsFromXml();
+    ApplyOffsets(g_config);
 }
 
 bool ResolveGameBindings()
@@ -568,6 +531,208 @@ bool Editing()
     return g_fields.hasEditor && *game::Editor != nullptr;
 }
 
+bool MissionRunning()
+{
+    return g_api && g_api->GetGameState && game::GameStateRunning.Resolved() &&
+           g_api->GetGameState() == game::GameStateRunning.Get();
+}
+
+bool UiBindingsAvailable()
+{
+    namespace imgui = game::imgui;
+    const bool button = imgui::Button.Resolved() ||
+                        (imgui::ButtonEx.Resolved() && imgui::ButtonFlagsAlignTextBaseLine.Resolved());
+    return imgui::Begin.Resolved() && imgui::End.Resolved() && imgui::SliderScalar.Resolved() && button &&
+           imgui::Text.Resolved() && imgui::TextDisabled.Resolved() && imgui::Spacing.Resolved() &&
+           imgui::Combo.Resolved() && imgui::GImGui.Resolved() && imgui::ImGuiContextIO.Resolved() &&
+           imgui::ImGuiIOWantCaptureMouse.Resolved() && imgui::ImGuiIOWantCaptureKeyboard.Resolved() &&
+           imgui::DataTypeFloat.Resolved() && imgui::WindowFlagsNoCollapse.Resolved() &&
+           imgui::WindowFlagsAlwaysAutoResize.Resolved();
+}
+
+bool UiWantsInput()
+{
+    if (!g_uiOpen || !game::imgui::GImGui.Resolved()) {
+        return false;
+    }
+    void* context = *game::imgui::GImGui;
+    if (!context) {
+        return false;
+    }
+    const int io = game::imgui::ImGuiContextIO.Offset();
+    return dk2ml::At<bool>(context, io + game::imgui::ImGuiIOWantCaptureMouse.Offset()) ||
+           dk2ml::At<bool>(context, io + game::imgui::ImGuiIOWantCaptureKeyboard.Offset());
+}
+
+void UiSetCapture(bool capture)
+{
+    if (capture == g_uiCapturing) {
+        return;
+    }
+    if (dk2ml::CaptureInput(g_api, capture)) {
+        g_uiCapturing = capture;
+    }
+}
+
+bool UiButton(const char* label)
+{
+    if (game::imgui::Button.Resolved()) {
+        return game::imgui::Button(label, game::imgui::ImVec2{0.0f, 0.0f});
+    }
+    if (game::imgui::ButtonEx.Resolved() && game::imgui::ButtonFlagsAlignTextBaseLine.Resolved()) {
+        return game::imgui::ButtonEx(label, game::imgui::ImVec2{0.0f, 0.0f},
+                                     static_cast<int>(game::imgui::ButtonFlagsAlignTextBaseLine.Get()));
+    }
+    return false;
+}
+
+void UiSeparator()
+{
+    if (game::imgui::Separator.Resolved()) {
+        game::imgui::Separator();
+    } else if (game::imgui::SeparatorEx.Resolved() && game::imgui::SeparatorFlagsHorizontal.Resolved()) {
+        game::imgui::SeparatorEx(static_cast<int>(game::imgui::SeparatorFlagsHorizontal.Get()));
+    }
+}
+
+bool UiSlider(const char* label, float* value, float minValue, float maxValue, const char* format)
+{
+    float min = minValue;
+    float max = maxValue;
+    const bool changed = game::imgui::SliderScalar(label, static_cast<int>(game::imgui::DataTypeFloat.Get()), value,
+                                                   &min, &max, format, 0);
+    *value = std::clamp(*value, minValue, maxValue);
+    return changed;
+}
+
+bool BindingItemGetter(void* data, int index, const char** text)
+{
+    const auto* bindings = static_cast<const std::vector<ShieldBinding>*>(data);
+    if (!bindings || !text || index < 0 || index >= static_cast<int>(bindings->size())) {
+        return false;
+    }
+    *text = (*bindings)[static_cast<size_t>(index)].shield.c_str();
+    return true;
+}
+
+void UiSaveSoon()
+{
+    g_uiDirty = true;
+    g_uiLastChange = GetTickCount();
+}
+
+void UiSaveNow()
+{
+    if (!g_uiDirty) {
+        return;
+    }
+    g_uiDirty = false;
+    SaveShieldOffsets();
+}
+
+bool UiDrawContent()
+{
+    bool changed = false;
+    game::imgui::Text("Shield light position");
+    game::imgui::TextDisabled("Choose a shield, then correct its shield_light helper point.");
+    game::imgui::Spacing();
+    if (g_config.bindings.empty()) {
+        game::imgui::TextDisabled("No shield bindings. Check [shields] and auto_detect.");
+        return false;
+    }
+    if (g_uiSelected < 0 || g_uiSelected >= static_cast<int>(g_config.bindings.size())) {
+        g_uiSelected = 0;
+    }
+    game::imgui::Combo("Shield##lbt_shield_select", &g_uiSelected, BindingItemGetter, &g_config.bindings,
+                       static_cast<int>(g_config.bindings.size()), -1);
+    ShieldBinding& binding = g_config.bindings[static_cast<size_t>(g_uiSelected)];
+    game::imgui::Text("Helper: %s%s", binding.helper.c_str(), binding.autoDetected ? " (auto-detected)" : "");
+    UiSeparator();
+    changed |= UiSlider("Up (+) / down (-) (cm)##lbt_height", &binding.offset.heightCm, kShieldHeightMinCm,
+                        kShieldHeightMaxCm, "%.1f cm");
+    changed |= UiSlider("Behind (+) / forward (-) (cm)##lbt_back", &binding.offset.backCm, kShieldBackMinCm,
+                        kShieldBackMaxCm, "%.1f cm");
+    changed |= UiSlider("Right (+) / left (-) (cm)##lbt_side", &binding.offset.sideCm, kShieldSideMinCm,
+                        kShieldSideMaxCm, "%.1f cm");
+    game::imgui::TextDisabled("0, 0, 0 is the exact helper point; changes apply immediately.");
+    game::imgui::TextDisabled("Offsets are saved to [shield_offsets] after 0.5 s.");
+    game::imgui::Spacing();
+    if (UiButton("Reset this shield to 0, 0, 0")) {
+        binding.offset = ShieldOffset{};
+        changed = true;
+    }
+    if (UiButton("Close")) {
+        g_uiOpen = false;
+    }
+    return changed;
+}
+
+void UiMenuButtonClicked(void*, float, float, void*)
+{
+    if (!g_uiReady || g_activation != Activation::Active || Editing()) {
+        return;
+    }
+    g_uiOpen = !g_uiOpen;
+    if (!g_uiOpen) {
+        UiSaveNow();
+    }
+}
+
+void UiRegisterMenuButton()
+{
+    DK2ML_MenuButton button = {sizeof(button)};
+    button.label = "SHLD";
+    button.tooltip = "LBTD Shield COMP Patch - adjust shield light positions";
+    button.onClick = UiMenuButtonClicked;
+    if (!dk2ml::gui::AddMenuButton(g_api, button)) {
+        Log("warning: could not register the SHLD Esc-menu button");
+    }
+}
+
+void UiTick()
+{
+    constexpr DWORD kSaveDelayMs = 500;
+    const bool usable = g_uiReady && g_activation == Activation::Active && g_config.enabled && MissionRunning() &&
+                        !Editing();
+    if (!usable) {
+        if (g_uiOpen) {
+            g_uiOpen = false;
+        }
+        UiSetCapture(false);
+        if (g_uiDirty) {
+            UiSaveNow();
+        }
+        return;
+    }
+    if (!g_uiOpen) {
+        UiSetCapture(false);
+        if (g_uiDirty && GetTickCount() - g_uiLastChange >= kSaveDelayMs) {
+            UiSaveNow();
+        }
+        return;
+    }
+
+    UiSetCapture(UiWantsInput());
+    bool open = true;
+    const int flags = static_cast<int>(game::imgui::WindowFlagsNoCollapse.Get() |
+                                       game::imgui::WindowFlagsAlwaysAutoResize.Get());
+    bool changed = false;
+    if (game::imgui::Begin("Shield Light Positions##LBTD_HRT_Shield_COMP_Patch", &open, flags)) {
+        changed = UiDrawContent();
+    }
+    game::imgui::End();
+    if (changed) {
+        UiSaveSoon();
+    }
+    if (!open || !g_uiOpen) {
+        g_uiOpen = false;
+        UiSaveNow();
+        UiSetCapture(false);
+    } else if (g_uiDirty && GetTickCount() - g_uiLastChange >= kSaveDelayMs) {
+        UiSaveNow();
+    }
+}
+
 bool IsGoodguy(void* human)
 {
     if (!human) {
@@ -640,6 +805,31 @@ bool ReadShieldOrigin(void* human, const void* node, Vec3& origin)
     return true;
 }
 
+// Applies the per-shield correction in the same axes as LBTD's gun light position: up/down in world Y, back along
+// the light's aim direction, and right/left horizontally across it. Zero leaves the exact shield_light helper point.
+void ApplyShieldOffset(void* human, const Vec3& forward, const ShieldOffset& offset, Vec3& origin)
+{
+    if (offset.heightCm == 0.0f && offset.backCm == 0.0f && offset.sideCm == 0.0f) {
+        return;
+    }
+    constexpr float kCm = 0.01f;
+    Vec3 right{0.0f, 0.0f, 0.0f};
+    const float level = std::sqrt(forward.x * forward.x + forward.z * forward.z);
+    if (level > 1e-4f) {
+        right = {forward.z / level, 0.0f, -forward.x / level};
+        const Vec3& left = dk2ml::At<Vec3>(human, g_fields.entityLeftOffset);
+        if (right.x * left.x + right.z * left.z > 0.0f) {
+            right.x = -right.x;
+            right.z = -right.z;
+        }
+    }
+    const float back = offset.backCm * kCm;
+    const float side = offset.sideCm * kCm;
+    origin.x += right.x * side - forward.x * back;
+    origin.y += offset.heightCm * kCm - forward.y * back;
+    origin.z += right.z * side - forward.z * back;
+}
+
 // Finds an equipped shield whose template is bound in settings.ini. This deliberately does not query the helper
 // node: the gun-light assist must still work while a shield's render skeleton is not ready yet.
 bool FindBoundShield(void* human, ShieldUse& out)
@@ -659,7 +849,7 @@ bool FindBoundShield(void* human, ShieldUse& out)
             continue;
         }
         const char* name = EquipmentName(item);
-        const Binding* binding = FindBinding(name);
+        const ShieldBinding* binding = FindBinding(g_config, name);
         if (!binding) {
             continue;
         }
@@ -697,7 +887,8 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
     }
     void* human = reinterpret_cast<void*>(DK2ML_Arg(regs, 0));
     void* from = reinterpret_cast<void*>(DK2ML_Arg(regs, 2));
-    if (!human || !from) {
+    void* forwardRef = reinterpret_cast<void*>(DK2ML_Arg(regs, 3));
+    if (!human || !from || !forwardRef) {
         return DK2ML_CALL_ORIGINAL;
     }
     if (g_config.debugLog && g_loggedLightsShowCalls.size() < kMaxLoggedHumans &&
@@ -713,8 +904,9 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
     if (!ReadShieldOrigin(human, use.node, origin)) {
         return DK2ML_CALL_ORIGINAL;
     }
-    // LBTD keeps the caller's light-style and aiming direction; only the origin moves to the shield helper. The local
-    // copy lives for the whole hooked call (main thread), and reaches both the light sprites and Blind_AddLight.
+    ApplyShieldOffset(human, *static_cast<const Vec3*>(forwardRef), use.binding->offset, origin);
+    // LBTD keeps the caller's light-style and aiming direction; only the origin moves to the shield helper plus the
+    // per-shield correction. The local copy lives for the whole hooked call and reaches the sprites and Blind_AddLight.
     g_threadLightFrom = origin;
     DK2ML_SetArg(regs, 2, reinterpret_cast<uint64_t>(&g_threadLightFrom));
     bool logFirstUse = false;
@@ -729,8 +921,10 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
         logFirstUse = true;
     }
     if (logFirstUse) {
-        Log("shield light active: human %u, shield '%s', helper '%s', origin (%.2f, %.2f, %.2f)", HumanId(human),
-            use.binding->shield.c_str(), use.binding->helper.c_str(), origin.x, origin.y, origin.z);
+        Log("shield light active: human %u, shield '%s', helper '%s', origin (%.2f, %.2f, %.2f), offset "
+            "(up %.2f, back %.2f, right %.2f) cm",
+            HumanId(human), use.binding->shield.c_str(), use.binding->helper.c_str(), origin.x, origin.y, origin.z,
+            use.binding->offset.heightCm, use.binding->offset.backCm, use.binding->offset.sideCm);
     }
     return DK2ML_CALL_ORIGINAL;
 }
@@ -868,7 +1062,7 @@ void Activate()
         lightsShow.rva, lightsShow.method, static_cast<unsigned>(g_config.bindings.size()),
         g_config.forceGunLight ? 1 : 0);
     if (g_config.debugLog) {
-        for (const Binding& binding : g_config.bindings) {
+        for (const ShieldBinding& binding : g_config.bindings) {
             Log("debug: binding '%s' -> helper '%s'", binding.shield.c_str(), binding.helper.c_str());
         }
     }
@@ -885,6 +1079,7 @@ void OnFrame(const DK2ML_Event*, void*)
     if (g_activation == Activation::Idle) {
         Activate();
     }
+    UiTick();
 }
 
 } // namespace
@@ -899,6 +1094,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     if (!ResolveGameBindings()) {
         return 2;
     }
+    g_uiReady = UiBindingsAvailable();
 
     // PLUGINS_LOADED fires after every plugin's init, so dk2_lightblind.dll is present no matter which mod loaded first.
     const bool pluginsLoaded = dk2ml::On(api, DK2ML_EVENT_PLUGINS_LOADED, OnPluginsLoaded);
@@ -906,6 +1102,13 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* api, const DK2ML_PluginInfo*)
     if (!pluginsLoaded && !frameFallback) {
         Log("could not subscribe to PLUGINS_LOADED or FRAME; patch inactive");
         return 3;
+    }
+    if (g_config.enabled) {
+        if (g_uiReady) {
+            UiRegisterMenuButton();
+        } else {
+            Log("in-game shield position panel unavailable: required ImGui symbols are missing from this game build");
+        }
     }
     return 0;
 }
