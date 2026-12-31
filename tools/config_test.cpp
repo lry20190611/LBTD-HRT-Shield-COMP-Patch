@@ -29,15 +29,20 @@ int main()
         defaults.debugLog) {
         return Fail("default values");
     }
-    if (!Near(defaults.shieldLight.rangeScale, 1.5f) || !Near(defaults.shieldLight.widthScale, 1.0f) ||
+    if (!Near(defaults.shieldLight.rangeScale, 1.5f) || !Near(defaults.shieldLight.widthScale, 2.0f) ||
         !Near(defaults.shieldLight.coneLengthScale, 2.0f)) {
         return Fail("default shield beam scales");
     }
-    for (const ShieldBinding& binding : defaults.bindings) {
-        if (binding.helper != "shield_light" || !Near(binding.offset.heightCm, 0.0f) ||
-            !Near(binding.offset.backCm, 0.0f) || !Near(binding.offset.sideCm, 0.0f)) {
-            return Fail("default binding/offset");
-        }
+    const ShieldBinding* defaultHs = FindBinding(defaults, "HRT Shield HS Lvl IIIA");
+    const ShieldBinding* defaultRifle = FindBinding(defaults, "HRT Shield Rifle Lvl III++");
+    const ShieldBinding* defaultFbi = FindBinding(defaults, "FBI Shield HS Lvl IIIA");
+    if (!defaultHs || !Near(defaultHs->offset.heightCm, 0.60f) || !Near(defaultHs->offset.backCm, -0.70f) ||
+        !Near(defaultHs->offset.sideCm, -3.80f) || !defaultRifle ||
+        !Near(defaultRifle->offset.heightCm, 6.70f) || !Near(defaultRifle->offset.backCm, 0.0f) ||
+        !Near(defaultRifle->offset.sideCm, -3.80f) || !defaultFbi ||
+        !Near(defaultFbi->offset.heightCm, 0.60f) || !Near(defaultFbi->offset.backCm, -0.70f) ||
+        !Near(defaultFbi->offset.sideCm, -3.80f)) {
+        return Fail("default tuned offsets");
     }
 
     constexpr std::string_view custom = R"INI(
@@ -58,7 +63,7 @@ C Shield=99,99,99
 
 [shield_light]
 range_scale=2.25
-width_scale=0.75
+width_scale=9
 cone_length_scale=9
 )INI";
     Config config;
@@ -80,7 +85,7 @@ cone_length_scale=9
         !Near(c->offset.backCm, kShieldBackMaxCm) || !Near(c->offset.sideCm, kShieldSideMaxCm)) {
         return Fail("C helper/offset clamp");
     }
-    if (!Near(config.shieldLight.rangeScale, 2.25f) || !Near(config.shieldLight.widthScale, 0.75f) ||
+    if (!Near(config.shieldLight.rangeScale, 2.25f) || !Near(config.shieldLight.widthScale, kShieldWidthScaleMax) ||
         !Near(config.shieldLight.coneLengthScale, kShieldConeLengthScaleMax)) {
         return Fail("shield beam scale parsing");
     }

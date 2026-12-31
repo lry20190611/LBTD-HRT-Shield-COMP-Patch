@@ -2,7 +2,7 @@
 
 Door Kickers 2 的 dk2ml 原生插件，把 **Light Blind - Tactical Dazzle（LBTD）** 的战术灯、爆闪、光锥、护眼致盲与闪光弹式眩晕接到盾牌上。
 
-它不改写 LBTD，也不复制一整套灯光/致盲实现：补丁只把 LBTD 自己 `Lights_Show` 使用的发光位置改到盾牌的 `shield_light` 挂点，其余仍由 LBTD 计算。1.1.0 起会自动识别装备 XML 中使用 `attachSlot="shield_light"` 的盾牌，并提供游戏内位置调整面板；1.2.0 起可为盾牌灯单独放大照明范围、光束宽度和可见光锥。
+它不改写 LBTD，也不复制一整套灯光/致盲实现：补丁只把 LBTD 自己 `Lights_Show` 使用的发光位置改到盾牌的 `shield_light` 挂点，其余仍由 LBTD 计算。1.1.0 起会自动识别装备 XML 中使用 `attachSlot="shield_light"` 的盾牌，并提供游戏内位置调整面板；1.2.0 起可为盾牌灯单独放大照明范围、光束宽度和可见光锥；1.3.0 将盾灯光束宽度倍率上限提升到 4.0x，并把调好的 HRT 盾牌位置和 FBI 复制值写入默认配置。
 
 ## 前置条件
 
@@ -51,7 +51,7 @@ LBTD 的 `LightStyle` 有几个与“灯光射出范围”有关的参数：
 - `widthDeg`：光束/眩光锥宽度。
 - `coneLengthM`：可见光锥的长度，仍会被墙体命中距离截断。
 
-补丁提供一组**所有盾牌共用**的倍率，默认 `range 1.5x / width 1.0x / cone 2.0x`，即盾灯比 LBTD 的当前枪灯设置照得更远、可见光锥更长。倍率是乘在 LBTD 当前全局灯光样式上的，所以修改 LBTD 的颜色、亮度、基础范围、闪烁或致盲参数仍会作用于盾牌。最终值限制为：射程 `2..50 m`、光束宽度 `10..120 deg`、光锥长度 `0.5..20 m`。
+补丁提供一组**所有盾牌共用**的倍率，默认 `range 1.5x / width 2.0x / cone 2.0x`，即盾灯比 LBTD 的当前枪灯设置照得更远、光束更宽、可见光锥更长。倍率是乘在 LBTD 当前全局灯光样式上的，所以修改 LBTD 的颜色、亮度、基础范围、闪烁或致盲参数仍会作用于盾牌。最终值限制为：射程 `2..50 m`、光束宽度 `10..179 deg`、光锥长度 `0.5..20 m`。宽度倍率可调范围是 `0.5..4.0x`；最终全角在 179° 封顶，避免超过 LBTD 致盲代码接受的范围。
 
 每次 `Lights_Show` 只对当前这一名盾手的调用临时修改这三个字段，返回后立刻恢复 LBTD 原值，因此不会改变其他持枪士兵的枪灯。`range` 和 `width` 的倍率也会改变盾牌灯的致盲距离/致盲锥，因为 LBTD 的 `Blind_AddLight` 使用同一个样式；`cone length` 只影响可见光锥。所有倍率设为 `1.0x` 即完全沿用 LBTD。
 
@@ -124,13 +124,13 @@ HRT Shield Rifle Lvl III++=shield_light
 FBI Shield HS Lvl IIIA=shield_light
 
 [shield_offsets]
-HRT Shield HS Lvl IIIA=0.00,0.00,0.00
-HRT Shield Rifle Lvl III++=0.00,0.00,0.00
-FBI Shield HS Lvl IIIA=0.00,0.00,0.00
+HRT Shield HS Lvl IIIA=0.60,-0.70,-3.80
+HRT Shield Rifle Lvl III++=6.70,0.00,-3.80
+FBI Shield HS Lvl IIIA=0.60,-0.70,-3.80
 
 [shield_light]
 range_scale=1.50
-width_scale=1.00
+width_scale=2.00
 cone_length_scale=2.00
 
 ```
@@ -167,6 +167,7 @@ My New Shield=1.50,-2.00,3.50
 - `0,0,0` 表示精确使用 `shield_light` helper 的世界坐标。
 - 范围：上下 `-20..20` cm，后/前 `-20..50` cm，右/左 `-20..20` cm。
 - 没有写偏移条目的已绑定盾牌使用 `0,0,0`。
+- 1.3.0 的默认配置保存了游戏内调好的 HRT HS / HRT Rifle 偏移。`FBI Shield HS Lvl IIIA` 在 XML 中使用与 `HRT Shield HS Lvl IIIA` 相同的 `hs_shield_hrt.khm` 模型和 `shield_light` attachSlot，因此复制了 HRT HS 的偏移。
 
 ### 盾牌灯光范围倍率
 
@@ -175,14 +176,14 @@ My New Shield=1.50,-2.00,3.50
 ```ini
 [shield_light]
 range_scale=1.50
-width_scale=1.00
+width_scale=2.00
 cone_length_scale=2.00
 ```
 
 - `1.00` 表示完全使用 LBTD 当前设置；`1.50` 即放大到 1.5 倍。
-- 可在游戏内 SHLD 面板调整，范围分别是 `0.5..3.0x`、`0.5..2.0x`、`0.5..3.0x`。
+- 可在游戏内 SHLD 面板调整，范围分别是 `0.5..3.0x`、`0.5..4.0x`、`0.5..3.0x`。
 - 这是所有盾牌共用的设置；位置偏移仍按盾牌分别保存。
-- 默认值使盾灯比 LBTD 的枪灯照得更远（1.5 倍射程）、可见光锥更长（2 倍长度），宽度不变。
+- 默认值使盾灯比 LBTD 的枪灯照得更远（1.5 倍射程）、宽度为 2 倍、可见光锥为 2 倍长度；宽度滑块最高可到 4 倍（最终全角上限 179°）。
 
 ### 其他选项
 
@@ -199,7 +200,7 @@ cone_length_scale=2.00
 
 1. 在 `Shield` 下拉框中选择要调整的盾牌（列表包含手动绑定和自动识别的盾牌）。
 2. 拖动三个位置滑块实时调整该盾牌的灯光原点。灯光由 LBTD 每帧重新计算，调整立即生效。
-3. 同一面板下方还有 `Range / Beam width / Cone length multiplier` 三个滑块，对所有盾牌生效；默认 `1.5x / 1.0x / 2.0x`。
+3. 同一面板下方还有 `Range / Beam width / Cone length multiplier` 三个滑块，对所有盾牌生效；默认 `1.5x / 2.0x / 2.0x`。
 4. `Reset this shield to 0, 0, 0` 恢复该盾牌的位置；`Reset beam multipliers` 恢复默认倍率。
 5. 点击 `Close` 或关闭窗口。修改会在停止拖动约 0.5 秒后自动保存到用户配置的 `[shield_offsets]` 和 `[shield_light]`，关闭窗口时立即保存。这两个段落以外的内容、手动绑定和注释不会被重写。
 
@@ -227,12 +228,12 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 
 ```text
 [LBTD_HRT_Shield_COMP_Patch.dll] config: ...\LBTD_HRT_Shield_COMP_Patch\settings.ini (3 manual shield binding(s), enabled=1, force_gun_light=1, auto_detect=1, debug_log=0)
-[LBTD_HRT_Shield_COMP_Patch.dll] shield light beam scale: range 1.50x, width 1.00x, cone length 2.00x
+[LBTD_HRT_Shield_COMP_Patch.dll] shield light beam scale: range 1.50x, width 2.00x, cone length 2.00x
 [LBTD_HRT_Shield_COMP_Patch.dll] auto-detect: N equipment XML file(s) read, M shield template(s), K with attachSlot 'shield_light'; U unique shield(s), added A binding(s), total T
 [LBTD_HRT_Shield_COMP_Patch.dll] ready: LBTD Lights_Show RVA 0x19040 via phase constant xref + pdata; 3 shield binding(s); force_gun_light=1; shield origin has priority over the firearm light
 [LBTD_HRT_Shield_COMP_Patch.dll] gun-light assist: human 124 uses shield 'HRT Shield HS Lvl IIIA'; firearm '1911 HRT' is treated as light-capable for this update
 [LBTD_HRT_Shield_COMP_Patch.dll] debug: LBTD Lights_Show reached for human 124
-[LBTD_HRT_Shield_COMP_Patch.dll] debug: shield light beam: range 10.0 m -> 15.0 m, width 50 deg -> 50 deg, cone 1.5 m -> 3.0 m
+[LBTD_HRT_Shield_COMP_Patch.dll] debug: shield light beam: range 10.0 m -> 15.0 m, width 50 deg -> 100 deg, cone 1.5 m -> 3.0 m
 [LBTD_HRT_Shield_COMP_Patch.dll] shield light active: human 124, shield 'HRT Shield HS Lvl IIIA', helper 'shield_light', origin (6.23, 1.44, 2.12), offset (up 0.00, back 0.00, right 0.00) cm
 ```
 
@@ -247,13 +248,14 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 5. 用 `debug_log=1` 还可看到 `LBTD Lights_Show reached for human ...`，用于确认 LBTD 的灯光调用确实到达了补丁；
 6. 检查 LBTD 对当前武器是否明确关闭了灯光。
 
-仓库自带三组离线测试：`tools\locate_test.cpp` 在已安装 LBTD 和两套源码构建上定位 `Lights_Show`；`tools\config_test.cpp` 验证配置解析、位置/光束倍率钳制、自动识别后偏移应用和保存格式；`tools\discovery_test.cpp` 验证盾牌 XML 解析和 `attachSlot="shield_light"` 识别。dk2ml 的 `symtest` 对最终 DLL 的 manifest、PDB 字段解析、ImGui 绑定和初始化 dry-run 通过。**1.2.0 的范围倍率与游戏内面板尚未在真实关卡中实测**，首次启用后请按上面的日志与画面确认。
+仓库自带三组离线测试：`tools\locate_test.cpp` 在已安装 LBTD 和两套源码构建上定位 `Lights_Show`；`tools\config_test.cpp` 验证配置解析、位置/光束倍率钳制、自动识别后偏移应用和保存格式；`tools\discovery_test.cpp` 验证盾牌 XML 解析和 `attachSlot="shield_light"` 识别。dk2ml 的 `symtest` 对最终 DLL 的 manifest、PDB 字段解析、ImGui 绑定和初始化 dry-run 通过。**1.3.0 的默认坐标和 4 倍宽度上限尚未由我在游戏内实测**，首次启用后请按上面的画面确认。
 
 ## 已知限制
 
 - 同一名盾手不能同时发射独立的枪灯和盾牌灯，目前盾牌优先。
 - 盾灯光源仍是一盏 LBTD 灯，因此它不改变 LBTD 的 TTL、眩光判定、距离衰减或声音规则。
 - `[shield_light]` 的射程、宽度和光锥倍率作用于所有盾牌，不是按盾牌单独保存；盾牌位置偏移才是逐盾牌设置。
+- 未实现“多光柱数量/间距”和逐盾牌多灯点模拟。LBTD 按每个 `Human_Client` 只维护一套 spot/glow/cone 渲染实体；在不复制或重写其创建灯光实体逻辑的前提下，重复调用 `Lights_Show` 只会覆盖同一套灯，不能生成独立的多束光柱。本版本采用宽度上限 4.0x 的替代方案。
 - 范围倍率依赖 LBTD 内部的 `LightStyle` 字段布局。补丁会校验布局特征；无法识别时只停用范围倍率并输出警告，不影响位置替换和致盲逻辑本身。
 - 增大射程/宽度会同时增大盾灯的致盲距离/致盲锥，因为 LBTD 使用同一份 `LightStyle` 参数。
 - 自动识别只支持 `attachSlot="shield_light"`；使用其他 attachSlot 名时需要手动写入 `[shields]`，且模型骨架必须存在该 helper。

@@ -1012,7 +1012,9 @@ bool ApplyShieldBeamStyle(DK2ML_Regs* regs, const void* style)
     const float oldWidth = ReadPacked<float>(style, kLbtdStyleWidthOffset);
     const float oldConeLength = ReadPacked<float>(style, kLbtdStyleConeLengthOffset);
     const float newRange = std::clamp(oldRange * scaling.rangeScale, 2.0f, 50.0f);
-    const float newWidth = std::clamp(oldWidth * scaling.widthScale, 10.0f, 120.0f);
+    // LBTD's blind code accepts at most 179 degrees; keeping the visual width within the same bound avoids passing a
+    // degenerate spot cone (> 180 degrees) to the renderer.
+    const float newWidth = std::clamp(oldWidth * scaling.widthScale, 10.0f, 179.0f);
     const float newConeLength = std::clamp(oldConeLength * scaling.coneLengthScale, 0.5f, 20.0f);
     if (newRange == oldRange && newWidth == oldWidth && newConeLength == oldConeLength) {
         return false;

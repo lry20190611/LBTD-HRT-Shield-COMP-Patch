@@ -4,6 +4,6 @@
     author="20190611"
     description="Lets Light Blind - Tactical Dazzle use an equipped shield's shield_light attachment as the tactical-light origin, so LBTD's light, strobe, cone and flashbang-style blinding work on shields. Requires Light Blind - Tactical Dazzle (dk2_lightblind.dll). Shields can be bound manually or discovered from equipment XML attachSlot=&quot;shield_light&quot;; per-shield origin offsets and shield-specific range/width/cone multipliers are editable in the in-game SHLD panel."
     tags="Native DLL code,Other"
-    changeNotes="1.2.0 - Adds shield-specific range/width/visible-cone multipliers (default range 1.5x, cone 2.0x) in [shield_light], editable in the SHLD panel; gun lights remain unchanged. 1.1.0 - In-game per-shield light offset panel and automatic detection of equipment XML shields using RenderObject3D attachSlot='shield_light'. 1.0.1 - Composite the shield helper with the character world transform and suppress artificial weapon lasers."
+    changeNotes="1.3.0 - Saves tuned HRT shield offsets in the defaults (FBI Shield HS copies the equivalent HRT HS offset) and raises the shield beam-width multiplier cap from 2.0x to 4.0x (effective full width capped at 179 degrees). Multi-column light arrays are not included; LBTD keeps one tracked light set per character. 1.2.0 - Adds shield-specific range/width/visible-cone multipliers in [shield_light]. 1.1.0 - In-game per-shield light offsets and XML auto-discovery."
     languageMod=""
 />

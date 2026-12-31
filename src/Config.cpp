@@ -202,15 +202,15 @@ constexpr const char* kDefaultConfig =
     "\r\n"
     "[shield_offsets]\r\n"
     "; Centimetres: height (up +), back (behind +), side (right +). 0,0,0 is the exact shield_light helper.\r\n"
-    "HRT Shield HS Lvl IIIA=0.00,0.00,0.00\r\n"
-    "HRT Shield Rifle Lvl III++=0.00,0.00,0.00\r\n"
-    "FBI Shield HS Lvl IIIA=0.00,0.00,0.00\r\n"
+    "HRT Shield HS Lvl IIIA=0.60,-0.70,-3.80\r\n"
+    "HRT Shield Rifle Lvl III++=6.70,0.00,-3.80\r\n"
+    "FBI Shield HS Lvl IIIA=0.60,-0.70,-3.80\r\n"
     "\r\n"
     "[shield_light]\r\n"
     "; Multipliers on LBTD's current light style for shield lights only (1.0 = use LBTD's setting).\r\n"
     "; Range also controls how far this tactical light can blind.\r\n"
     "range_scale=1.50\r\n"
-    "width_scale=1.00\r\n"
+    "width_scale=2.00\r\n"
     "cone_length_scale=2.00\r\n";
 
 } // namespace
@@ -219,9 +219,9 @@ Config BuiltinConfig()
 {
     Config config;
     config.bindings = {
-        {"HRT Shield HS Lvl IIIA", kDefaultHelper, {}, false},
-        {"HRT Shield Rifle Lvl III++", kDefaultHelper, {}, false},
-        {"FBI Shield HS Lvl IIIA", kDefaultHelper, {}, false},
+        {"HRT Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -0.70f, -3.80f}, false},
+        {"HRT Shield Rifle Lvl III++", kDefaultHelper, {6.70f, 0.00f, -3.80f}, false},
+        {"FBI Shield HS Lvl IIIA", kDefaultHelper, {0.60f, -0.70f, -3.80f}, false},
     };
     return config;
 }

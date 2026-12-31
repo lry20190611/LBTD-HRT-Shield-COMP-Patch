@@ -16,7 +16,7 @@ constexpr float kShieldSideMaxCm = 20.0f;
 constexpr float kShieldRangeScaleMin = 0.5f;
 constexpr float kShieldRangeScaleMax = 3.0f;
 constexpr float kShieldWidthScaleMin = 0.5f;
-constexpr float kShieldWidthScaleMax = 2.0f;
+constexpr float kShieldWidthScaleMax = 4.0f;
 constexpr float kShieldConeLengthScaleMin = 0.5f;
 constexpr float kShieldConeLengthScaleMax = 3.0f;
 
@@ -35,7 +35,7 @@ struct ShieldBinding {
 
 struct ShieldLightStyle {
     float rangeScale = 1.5f;       // LBTD light range; shield lights reach farther than gun lights by default
-    float widthScale = 1.0f;       // LBTD beam/spot width
+    float widthScale = 2.0f;       // LBTD beam/spot width
     float coneLengthScale = 2.0f;  // LBTD visible beam-cone length
 };
 
