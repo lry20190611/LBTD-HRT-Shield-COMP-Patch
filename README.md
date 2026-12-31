@@ -2,7 +2,7 @@
 
 Door Kickers 2 的 dk2ml 原生插件，把 **Light Blind - Tactical Dazzle（LBTD）** 的战术灯、爆闪、光锥、护眼致盲与闪光弹式眩晕接到盾牌上。
 
-它不改写 LBTD，也不复制一整套灯光/致盲实现：补丁只把 LBTD 自己 `Lights_Show` 使用的发光位置改到盾牌的 `shield_light` 挂点，其余仍由 LBTD 计算。1.1.0 起会自动识别装备 XML 中使用 `attachSlot="shield_light"` 的盾牌，并提供游戏内位置调整面板；1.2.0 起可为盾牌灯单独放大照明范围、光束宽度和可见光锥；1.3.0 将盾灯光束宽度倍率上限提升到 4.0x，并把调好的 HRT 盾牌位置和 FBI 复制值写入默认配置；1.4.0 起每面盾牌还可设置 1–5 束可见光柱的数量与间距，额外光柱是只用 LBTD 外观模板的纯视觉层，不增加致盲/眩晕判定，也不改动 LBTD 的灯光槽；1.4.1 将光柱间距上限提高到 50 cm；1.5.0 起 `range / beam width / cone length` 三个倍率改为逐盾牌保存和调整，`[shield_light]` 仅作为没有逐盾牌条目时的全局回退默认值；1.5.1 让 `FBI Shield HS Lvl IIIA` 的默认偏移和光柱与 `HRT Shield HS Lvl IIIA` 完全一致。
+它不改写 LBTD，也不复制一整套灯光/致盲实现：补丁只把 LBTD 自己 `Lights_Show` 使用的发光位置改到盾牌的 `shield_light` 挂点，其余仍由 LBTD 计算。1.1.0 起会自动识别装备 XML 中使用 `attachSlot="shield_light"` 的盾牌，并提供游戏内位置调整面板；1.2.0 起可为盾牌灯单独放大照明范围、光束宽度和可见光锥；1.3.0 将盾灯光束宽度倍率上限提升到 4.0x，并把调好的 HRT 盾牌位置和 FBI 复制值写入默认配置；1.4.0 起每面盾牌还可设置 1–5 束可见光柱的数量与间距，额外光柱是只用 LBTD 外观模板的纯视觉层，不增加致盲/眩晕判定，也不改动 LBTD 的灯光槽；1.4.1 将光柱间距上限提高到 50 cm；1.5.0 起 `range / beam width / cone length` 三个倍率改为逐盾牌保存和调整，`[shield_light]` 仅作为没有逐盾牌条目时的全局回退默认值；1.5.1 让 `FBI Shield HS Lvl IIIA` 的默认偏移和光柱与 `HRT Shield HS Lvl IIIA` 完全一致；1.6.0 起盾灯的照射方向改用角色的水平瞄准方向，放下枪时不再跟随枪口射向地面。
 
 ## 前置条件
 
@@ -29,7 +29,7 @@ Human_Client::GetHelperNodeForEqp(SupportGearX, "shield_light")
 
 返回的盾牌挂点世界坐标。helper 节点的 `matGlobal` 是角色模型空间中的矩阵，补丁按游戏自己的枪口查询方式，用角色的 `m_origin / m_left / m_up / m_forward / m_scale` 再合成一次世界坐标。然后在挂点坐标上叠加按盾牌分别设置的三轴修正（未配置偏移的盾牌为 `0,0,0`）。1.4.0 起，这个修正后的点作为整排光柱的几何中心；额外的可见光柱沿灯光方向的水平右轴等距排布。
 
-发光方向仍是 LBTD 当帧计算出的瞄准方向，因此颜色、亮度、光锥、闪烁/爆闪、交战自动开灯、开关音效、护眼判定、距离衰减、多灯叠加、喊叫、投降和眩晕全部沿用 LBTD 本体及你在 LBTD 设置面板里的参数。1.2.0 起，盾牌灯还会在每次调用时临时乘以范围/光束倍率，再在调用返回时恢复 LBTD 的原样式；枪灯不受影响。1.5.0 起这三个倍率按盾牌分别生效并保存。1.4.0 的额外光柱只复用 LBTD 的光晕/光锥精灵模板，不进入 LBTD 的 `Tracked` 灯光槽或致盲列表。
+1.6.0 起，盾灯的照射方向改为角色的水平瞄准方向（`Human_Client::m_aimDirection`，取不到时退回角色 `m_forward` 的水平分量），不再使用枪械激光射线里因放下枪而产生的向下俯仰；三轴偏移和额外光柱也使用这个水平方向，LBTD 原本的 8° 下倾仍保留。枪灯本身不受影响。颜色、亮度、光锥、闪烁/爆闪、交战自动开灯、开关音效、护眼判定、距离衰减、多灯叠加、喊叫、投降和眩晕仍沿用 LBTD 本体及你在 LBTD 设置面板里的参数。1.2.0 起，盾牌灯还会在每次调用时临时乘以范围/光束倍率，再在调用返回时恢复 LBTD 的原样式；1.5.0 起这三个倍率按盾牌分别生效并保存。1.4.0 的额外光柱只复用 LBTD 的光晕/光锥精灵模板，不进入 LBTD 的 `Tracked` 灯光槽或致盲列表。
 
 ### 坐标基准与 LBTD 的枪灯偏移
 
@@ -74,6 +74,16 @@ FBI Shield HS Lvl IIIA=2,36.90
 - 所有额外光柱与主光柱共用同一个射程/墙体截断距离（LBTD 传入的 `reach`），不会各自做射线检测；主光柱被墙挡住时，额外光柱也停在相同的距离。
 - 主灯关闭、爆闪熄灭阶段、盾手被删除或任务切换时，补丁会隐藏或销毁额外精灵。若游戏回收了本地实体，会在下次开灯时重建。
 - 如果 LBTD 没有加载这两个精灵模板（例如未来版本改名或删除），补丁会记录一次警告并停用额外光柱，主光柱和致盲继续由 LBTD 正常工作。**数量为 1 时不创建任何额外实体。**
+
+### 放下枪时不再射向地面（1.6.0）
+
+士兵靠近障碍物时会自动放下枪，LBTD 原本把枪械激光射线的朝向当作盾灯方向，因此枪口一低，盾灯也会跟着射向地面。1.6.0 起：
+
+- 盾灯方向改为角色的水平瞄准方向（`Human_Client::m_aimDirection` 的 x/z 分量），不再使用枪械射线中因放下枪产生的向下俯仰。
+- 如果 `m_aimDirection` 不可用或长度为零，依次退回角色 `m_forward` 的水平分量和枪械射线的水平分量，保证盾灯不因放枪动作指向地面。
+- 三轴偏移（后/前、右/左）和额外光柱也使用同一个水平方向；LBTD 原本的 8° 向下倾角仍由 LBTD 自己加上。
+- 此改动只作用于盾牌灯；枪械灯本身不受影响。放下枪时盾灯仍然点亮，只是不跟随枪口向下，不会自动关闭。
+- 开启 `debug_log=1` 时，首次检测到枪械射线明显向下会输出一行 `shield light kept horizontal for a lowered gun` 调试日志，便于确认修复是否触发。
 
 ### 盾手拿着没有原生灯的手枪时
 
@@ -293,10 +303,11 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 [LBTD_HRT_Shield_COMP_Patch.dll] gun-light assist: human 124 uses shield 'HRT Shield HS Lvl IIIA'; firearm '1911 HRT' is treated as light-capable for this update
 [LBTD_HRT_Shield_COMP_Patch.dll] debug: LBTD Lights_Show reached for human 124
 [LBTD_HRT_Shield_COMP_Patch.dll] debug: shield light beam: range 10.0 m -> 15.0 m, width 50 deg -> 100 deg, cone 1.5 m -> 3.0 m
+[LBTD_HRT_Shield_COMP_Patch.dll] debug: shield light kept horizontal for a lowered gun: weapon ray (0.42, -0.71, 0.56) -> shield aim (0.60, 0.00, 0.80)
 [LBTD_HRT_Shield_COMP_Patch.dll] shield light active: human 124, shield 'HRT Shield HS Lvl IIIA', helper 'shield_light', origin (6.23, 1.44, 2.12), offset (up 0.00, back 0.00, right 0.00) cm
 ```
 
-实际扫描文件数取决于已安装模组，`added` 为自动识别新增的绑定数。`extra_visual_columns=1` 表示附加光柱层已就绪；如果它是 `0`，日志会在前面说明缺失的可选绑定或清理 hook，主光柱仍由 LBTD 照常处理。盾牌开启 2 束以上时，若日志出现 `could not create LBTD sprite template "dk2ml_vlasers_glow" ...`，说明 LBTD 的精灵模板不可用，额外光柱已停用。
+实际扫描文件数取决于已安装模组，`added` 为自动识别新增的绑定数。`extra_visual_columns=1` 表示附加光柱层已就绪；如果它是 `0`，日志会在前面说明缺失的可选绑定或清理 hook，主光柱仍由 LBTD 照常处理。盾牌开启 2 束以上时，若日志出现 `could not create LBTD sprite template "dk2ml_vlasers_glow" ...`，说明 LBTD 的精灵模板不可用，额外光柱已停用。启用 `debug_log=1` 且首次检测到枪被放下时，还会出现 `debug: shield light kept horizontal for a lowered gun: weapon ray ... -> shield aim ...`，表示水平瞄准修复已触发。
 
 `RVA` 是运行时的诊断值，会随 LBTD 构建变化。如果只有 `ready` 而没有 `shield light active`，先确认：
 
@@ -307,12 +318,13 @@ LBTD 的单角色灯光状态只有一个光源槽，因此“同时从枪口和
 5. 用 `debug_log=1` 还可看到 `LBTD Lights_Show reached for human ...`，用于确认 LBTD 的灯光调用确实到达了补丁；
 6. 检查 LBTD 对当前武器是否明确关闭了灯光。
 
-仓库自带三组离线测试：`tools\locate_test.cpp` 在已安装 LBTD 和两套源码构建上定位 `Lights_Show`；`tools\config_test.cpp` 验证配置解析、位置/光束倍率与光柱数量/间距钳制、逐盾牌倍率解析/保存、自动识别后偏移应用和保存格式，并检查 FBI/HRT HS 默认值一致；`tools\discovery_test.cpp` 验证盾牌 XML 解析和 `attachSlot="shield_light"` 识别。dk2ml 的 `symtest` 对最终 DLL 的 manifest、PDB 字段解析、ImGui 绑定和初始化 dry-run 通过。**1.5.0 的逐盾牌灯光倍率与 1.5.1 的 FBI/HRT HS 默认值对齐尚未由我在游戏内实测**，首次启用后请按上面的画面确认。
+仓库自带三组离线测试：`tools\locate_test.cpp` 在已安装 LBTD 和两套源码构建上定位 `Lights_Show`；`tools\config_test.cpp` 验证配置解析、位置/光束倍率与光柱数量/间距钳制、逐盾牌倍率解析/保存、自动识别后偏移应用和保存格式，并检查 FBI/HRT HS 默认值一致；`tools\discovery_test.cpp` 验证盾牌 XML 解析和 `attachSlot="shield_light"` 识别。dk2ml 的 `symtest` 对最终 DLL 的 manifest、PDB 字段解析、ImGui 绑定和初始化 dry-run 通过。**1.6.0 的水平瞄准修复尚未由我在游戏内实测**，首次启用后请按上面的画面确认。
 
 ## 已知限制
 
 - 同一名盾手不能同时发射独立的枪灯和盾牌灯，目前盾牌优先。
 - LBTD 的致盲光源仍只有主光柱一盏，因此它不改变 LBTD 的 TTL、眩光判定、距离衰减或声音规则。
+- 1.6.0 起盾灯的照射方向使用角色的水平瞄准方向，不再跟随枪械灯/枪口的上下俯仰；放下枪时盾灯仍保持点亮，不会自动关闭。`m_aimDirection` 不可用时退回角色 `m_forward` 的水平分量，再退回枪械射线的水平分量。
 - 盾牌的射程、宽度和光锥倍率由 `[shield_beam_scales]` 按盾牌保存；`[shield_light]` 只是没有逐盾牌条目时的回退默认值，也仍可手动编辑。
 - 额外光柱是纯视觉层：不投射阴影，不增加致盲/眩晕/喊叫判定，也不触发额外的声音或 TTL。
 - 所有额外光柱共用主光柱的射程和墙体截断距离（`reachM`），不会各自做射线检测；主光柱被墙挡住时，整排光柱停在相同距离。

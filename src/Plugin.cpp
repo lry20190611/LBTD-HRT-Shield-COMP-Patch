@@ -75,6 +75,7 @@ struct GameFields {
     int32_t entityLeftOffset = -1;
     int32_t entityUpOffset = -1;
     int32_t entityForwardOffset = -1;
+    int32_t aimDirectionOffset = -1;
     int32_t entityScaleOffset = -1;
 
     // Game-level laser objects used only to undo the laser side effect of artificially setting hasLaser.
@@ -163,6 +164,7 @@ std::unordered_set<void*> g_loggedOriginFailures;
 std::unordered_set<void*> g_loggedLightsShowCalls;
 
 thread_local Vec3 g_threadLightFrom;
+thread_local Vec3 g_threadLightForward;
 thread_local void* g_tlsUpdateHuman = nullptr;
 thread_local bool g_tlsSawShieldLight = false;
 
@@ -196,6 +198,7 @@ bool g_uiDirty = false;
 DWORD g_uiLastChange = 0;
 bool g_loggedInvalidLightStyle = false;
 bool g_loggedBeamStyle = false;
+bool g_loggedHorizontalAim = false;
 
 namespace game {
 
@@ -223,6 +226,7 @@ dk2ml::Field<Vec3> EntityOrigin{"Entity_Common", "m_origin", dk2ml::Optional};
 dk2ml::Field<Vec3> EntityLeft{"Entity_Common", "m_left", dk2ml::Optional};
 dk2ml::Field<Vec3> EntityUp{"Entity_Common", "m_up", dk2ml::Optional};
 dk2ml::Field<Vec3> EntityForward{"Entity_Common", "m_forward", dk2ml::Optional};
+dk2ml::Field<Vec3> HumanClientAimDirection{"Human_Client", "m_aimDirection", dk2ml::Optional};
 dk2ml::Field<float> EntityScale{"Entity_Common", "m_scale", dk2ml::Optional};
 
 dk2ml::Field<void*> HumanClientLaserRay{"Human_Client", "m_pLaserRay", dk2ml::Optional};
@@ -572,6 +576,8 @@ bool ResolveGameBindings()
     g_fields.entityLeftOffset = game::EntityLeft.Offset();
     g_fields.entityUpOffset = game::EntityUp.Offset();
     g_fields.entityForwardOffset = game::EntityForward.Offset();
+    g_fields.aimDirectionOffset =
+        game::HumanClientAimDirection.Resolved() ? game::HumanClientAimDirection.Offset() : -1;
     g_fields.entityScaleOffset = game::EntityScale.Offset();
     g_fields.matGlobalOffset = game::SkeletonNodeMatGlobal.Offset();
     g_fields.matrixRowsOffset = game::Matrix3x4Rows.Offset();
@@ -967,6 +973,19 @@ Vec3 HorizontalRight(const Vec3& forward, const Vec3& left)
         right.z = -right.z;
     }
     return right;
+}
+
+// The shield light aims along the trooper's horizontal aim direction. A lowered gun tilts the weapon laser ray steeply
+// down; using that ray for the shield light used to drag the beam onto the ground.
+bool HorizontalAim(const Vec3& source, Vec3& out)
+{
+    const float levelSq = source.x * source.x + source.z * source.z;
+    if (levelSq < 1e-8f) {
+        return false;
+    }
+    const float inverse = 1.0f / std::sqrt(levelSq);
+    out = {source.x * inverse, 0.0f, source.z * inverse};
+    return true;
 }
 
 void ApplyShieldOffset(void* human, const Vec3& forward, const ShieldOffset& offset, Vec3& origin)
@@ -1558,8 +1577,28 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
     if (!ReadShieldOrigin(human, use.node, origin)) {
         return DK2ML_CALL_ORIGINAL;
     }
-    ApplyShieldOffset(human, *static_cast<const Vec3*>(forwardRef), use.binding->offset, origin);
-    const Vec3 forward = *static_cast<const Vec3*>(forwardRef);
+    const Vec3 rawForward = *static_cast<const Vec3*>(forwardRef);
+    Vec3 forward = rawForward;
+    bool horizontal = false;
+    if (g_fields.aimDirectionOffset >= 0) {
+        horizontal = HorizontalAim(dk2ml::At<Vec3>(human, g_fields.aimDirectionOffset), forward);
+    }
+    if (!horizontal) {
+        horizontal = HorizontalAim(dk2ml::At<Vec3>(human, g_fields.entityForwardOffset), forward);
+    }
+    if (!horizontal) {
+        horizontal = HorizontalAim(rawForward, forward);
+    }
+    if (!horizontal) {
+        forward = rawForward;
+    }
+    if (g_config.debugLog && !g_loggedHorizontalAim && rawForward.y < -0.15f) {
+        g_loggedHorizontalAim = true;
+        Log("debug: shield light kept horizontal for a lowered gun: weapon ray (%.2f, %.2f, %.2f) -> shield aim "
+            "(%.2f, %.2f, %.2f)",
+            rawForward.x, rawForward.y, rawForward.z, forward.x, forward.y, forward.z);
+    }
+    ApplyShieldOffset(human, forward, use.binding->offset, origin);
     const Vec3 center = origin;
     const int totalBeams = std::clamp(use.binding->beamCount, kShieldBeamCountMin, kShieldBeamCountMax);
     const float spacingM = std::clamp(use.binding->beamSpacingCm, kShieldBeamSpacingMinCm, kShieldBeamSpacingMaxCm) *
@@ -1570,10 +1609,12 @@ int LightsShowPre(DK2ML_Regs* regs, void*)
     origin.x = center.x + right.x * primaryLateral;
     origin.y = center.y + right.y * primaryLateral;
     origin.z = center.z + right.z * primaryLateral;
-    // LBTD keeps the caller's light-style and aiming direction; only the origin moves to the shield helper plus the
-    // per-shield correction. The local copy lives for the whole hooked call and reaches the sprites and Blind_AddLight.
+    // LBTD receives the shield helper origin and the horizontal shield aim direction. The local copies live for the
+    // whole hooked call and reach the sprites and Blind_AddLight.
     g_threadLightFrom = origin;
     DK2ML_SetArg(regs, 2, reinterpret_cast<uint64_t>(&g_threadLightFrom));
+    g_threadLightForward = forward;
+    DK2ML_SetArg(regs, 3, reinterpret_cast<uint64_t>(&g_threadLightForward));
     ApplyShieldBeamStyle(regs, style, use.binding->beamStyle);
     UpdateExtraBeamsForShield(human, *use.binding, center, forward, dk2ml::Arg<float>(regs, 4), style);
     if (g_tlsUpdateHuman == human) {
